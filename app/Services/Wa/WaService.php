@@ -27,12 +27,48 @@ class WaService
         ]);
     }
 
-    public static function kePengurus(string $event, string $pesan): void
-    {
-        User::role(['bendahara', 'ketua_koperasi'])
+    /**
+     * Kirim notifikasi WhatsApp ke pengurus berdasarkan peran yang bertugas.
+     *
+     * @param  string|callable(User, string): string  $pesanBuilder
+     * @param  string|array<int, string>  $roles
+     */
+    public static function kePengurus(
+        string $event,
+        string|callable $pesanBuilder,
+        string|array $roles = ['bendahara', 'ketua_koperasi'],
+        ?int $kecualiUserId = null,
+    ): void {
+        $daftarRole = array_values(array_filter((array) $roles));
+        if ($daftarRole === []) {
+            return;
+        }
+
+        $labelMap = [
+            'sekretaris' => 'Sekretaris Koperasi',
+            'bendahara' => 'Bendahara Koperasi',
+            'ketua_koperasi' => 'Ketua Koperasi',
+        ];
+
+        User::role($daftarRole)
+            ->when($kecualiUserId !== null, fn ($q) => $q->where('id', '!=', $kecualiUserId))
             ->whereHas('anggota', fn ($q) => $q->whereNotNull('no_hp'))
-            ->with('anggota')
+            ->with(['anggota', 'roles'])
             ->get()
-            ->each(fn ($user) => KirimWaJob::dispatch($user->anggota->no_hp, $user->anggota->id, $event, $pesan));
+            ->each(function (User $user) use ($event, $pesanBuilder, $daftarRole, $labelMap) {
+                $jabatan = 'Pengurus Koperasi';
+                foreach ($daftarRole as $role) {
+                    if ($user->hasRole($role) && isset($labelMap[$role])) {
+                        $jabatan = $labelMap[$role];
+                        break;
+                    }
+                }
+
+                $pesan = is_callable($pesanBuilder)
+                    ? $pesanBuilder($user, $jabatan)
+                    : $pesanBuilder;
+
+                KirimWaJob::dispatch($user->anggota->no_hp, $user->anggota->id, $event, $pesan);
+            });
     }
 }

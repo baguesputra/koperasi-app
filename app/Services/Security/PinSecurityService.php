@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Hash;
 class PinSecurityService
 {
     public const MAX_ATTEMPTS = 3;
+
     public const LOCKOUT_MINUTES = 15;
 
     /**
@@ -139,16 +140,21 @@ class PinSecurityService
         $nomorHp = $user->anggota?->no_hp;
         if ($nomorHp) {
             try {
-                $waktu = now()->setTimezone('Asia/Makassar')->translatedFormat('d M Y, H:i').' WITA';
-                $ip = $request->ip() ?: 'Unknown IP';
-                $pesan = WaPesan::buat(
-                    $user->name,
-                    "Sistem mendeteksi 3 kali percobaan salah memasukkan PIN Keamanan pada sesi Koperasi App Anda.\n\n"
-                    ."Detail Kejadian:\n"
-                    ."• Waktu: {$waktu}\n"
-                    ."• Alamat IP: {$ip}\n"
-                    ."• Tindakan Keamanan: Sesi telah otomatis ditutup paksa (Logout).\n\n"
-                    ."Jika ini bukan Anda, mohon segera amankan workstation/ponsel Anda atau hubungi pengurus koperasi."
+                $waktu = WaPesan::waktuWita();
+                $ip = $request->ip() ?: 'Tidak teridentifikasi';
+                $isi = "Sistem mendeteksi 3 (tiga) kali percobaan pemasukan PIN Keamanan yang tidak sesuai pada akun Bapak/Ibu.\n\n"
+                    .WaPesan::rincian([
+                        'Waktu Kejadian' => $waktu,
+                        'Alamat IP' => $ip,
+                        'Tindakan Sistem' => 'Akses PIN dikunci 15 menit dan seluruh sesi dihentikan otomatis.',
+                    ])
+                    ."\n\nApabila aktivitas ini bukan dilakukan oleh Bapak/Ibu, segera amankan perangkat dan hubungi Pengurus Koperasi.";
+
+                $pesan = WaPesan::susun(
+                    $user->anggota->nama ?: $user->name,
+                    $user->anggota->no_karyawan,
+                    $isi,
+                    perihal: 'PEMBERITAHUAN KEAMANAN AKUN (PIN)',
                 );
                 WaService::keAnggota($user->anggota, 'security_alert_pin', $pesan);
             } catch (\Throwable $e) {
@@ -165,4 +171,3 @@ class PinSecurityService
         }
     }
 }
-

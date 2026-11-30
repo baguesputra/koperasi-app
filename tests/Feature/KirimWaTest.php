@@ -6,16 +6,23 @@ use App\Jobs\KirimWaJob;
 use App\Models\Anggota;
 use App\Models\User;
 use App\Models\WaLog;
+use App\Services\Security\PinSecurityService;
+use App\Services\Wa\WaPesan;
 use App\Services\Wa\WaService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\Concerns\MembuatDataUji;
 use Tests\TestCase;
 
 class KirimWaTest extends TestCase
 {
+    use MembuatDataUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -209,5 +216,120 @@ class KirimWaTest extends TestCase
         $files = Storage::disk('local')->files('wa');
         $this->assertCount(1, $files);
         $this->assertSame('PDF-BYTES', Storage::disk('local')->get($files[0]));
+    }
+
+    public function test_format_wapesan_susun_formal_dan_mode_ringkas(): void
+    {
+        config([
+            'koperasi.nama' => 'KOPERASI KARYAWAN',
+            'koperasi.unit' => 'KARYA MANDIRI DUTA MALL BANJARMASIN',
+        ]);
+
+        $pesan = WaPesan::susun(
+            'Ahmad Fauzi',
+            'KRY-00123',
+            "Pengajuan pinjaman Bapak/Ibu telah *DISETUJUI* oleh Pengurus Koperasi.\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi' => '#42',
+                'Catatan' => null,
+                'Nominal Disetujui' => WaPesan::rupiah(4_000_000),
+            ]),
+            perihal: 'PERSETUJUAN PENGAJUAN PINJAMAN',
+        );
+
+        $this->assertStringContainsString("*KOPERASI KARYAWAN*\n*KARYA MANDIRI DUTA MALL BANJARMASIN*", $pesan);
+        $this->assertStringContainsString('*PERIHAL: PERSETUJUAN PENGAJUAN PINJAMAN*', $pesan);
+        $this->assertStringContainsString("Yth. Bapak/Ibu Ahmad Fauzi\nNo. Karyawan : KRY-00123", $pesan);
+        $this->assertStringContainsString("Dengan hormat,\n\nPengajuan pinjaman Bapak/Ibu", $pesan);
+        $this->assertStringContainsString("• Nomor Referensi : #42\n• Nominal Disetujui : Rp 4.000.000", $pesan);
+        $this->assertStringNotContainsString('Catatan :', $pesan);
+        $this->assertStringNotContainsString('Kepada Yth.', $pesan);
+        $this->assertStringNotContainsString('Sdr/i.', $pesan);
+
+        $ringkas = WaPesan::susun(
+            'Ahmad Fauzi',
+            'KRY-00123',
+            'Terlampir dokumen resmi.',
+            perihal: 'BUKTI PEMINJAMAN',
+            ringkas: true,
+        );
+
+        $this->assertStringContainsString('_Pesan otomatis Sistem Informasi Koperasi Karyawan._', $ringkas);
+        $this->assertStringNotContainsString('Mohon tidak membalas.', $ringkas);
+    }
+
+    public function test_wapesan_tanggal_selalu_berbahasa_indonesia(): void
+    {
+        $localeAwal = Carbon::getLocale();
+        Carbon::setLocale('en');
+
+        try {
+            $this->assertSame('28 November 2026', WaPesan::tanggal('2026-11-28'));
+            $this->assertSame('Mei 2026', WaPesan::bulanTahun('2026-05-10'));
+            $this->assertSame('-', WaPesan::tanggal(null));
+        } finally {
+            Carbon::setLocale($localeAwal);
+        }
+    }
+
+    public function test_wapesan_kepengurus_hanya_kirim_ke_role_bertugas_dan_mengecualikan_pemohon(): void
+    {
+        Queue::fake();
+
+        foreach (['sekretaris', 'bendahara', 'ketua_koperasi'] as $role) {
+            Role::firstOrCreate(['name' => $role, 'guard_name' => 'web']);
+        }
+
+        $sekretaris = $this->buatAnggota('SEK-900011', ['nama' => 'Siti Sekretaris', 'no_hp' => '081200000011']);
+        $sekretaris->user->assignRole('sekretaris');
+
+        $bendahara = $this->buatAnggota('BEN-900012', ['nama' => 'Budi Bendahara', 'no_hp' => '081200000012']);
+        $bendahara->user->assignRole('bendahara');
+
+        $ketua = $this->buatAnggota('KET-900013', ['nama' => 'Hendra Ketua', 'no_hp' => '081200000013']);
+        $ketua->user->assignRole('ketua_koperasi');
+
+        WaService::kePengurus(
+            'pinjaman_diajukan',
+            fn (User $user, string $jabatan) => WaPesan::susun(
+                $user->anggota->nama,
+                null,
+                'Mohon verifikasi.',
+                perihal: 'VERIFIKASI PENGAJUAN PINJAMAN',
+                jabatan: $jabatan,
+            ),
+            roles: 'sekretaris',
+            kecualiUserId: $ketua->user_id,
+        );
+
+        Queue::assertPushed(KirimWaJob::class, 1);
+        Queue::assertPushed(KirimWaJob::class, function (KirimWaJob $job) {
+            $p = $this->propertiWa($job);
+
+            return $p['noHp'] === '081200000011'
+                && str_contains($p['pesan'], "Yth. Bapak/Ibu Siti Sekretaris\nJabatan : Sekretaris Koperasi");
+        });
+    }
+
+    public function test_security_alert_pin_mengirim_wa_resmi_saat_terkunci(): void
+    {
+        Queue::fake();
+
+        $anggota = $this->buatAnggota('PIN-900001', ['nama' => 'Rina Karyawan', 'no_hp' => '081200000021']);
+        $user = $anggota->user;
+        $user->update(['pin' => '123456', 'pin_failed_attempts' => 3]);
+
+        $request = Request::create('/pin/verify', 'POST', [], [], [], ['REMOTE_ADDR' => '10.10.1.5']);
+        app(PinSecurityService::class)->handleFailedThreshold($user->fresh('anggota'), $request);
+
+        Queue::assertPushed(KirimWaJob::class, function (KirimWaJob $job) {
+            $p = $this->propertiWa($job);
+
+            return $p['event'] === 'security_alert_pin'
+                && $p['noHp'] === '081200000021'
+                && str_contains($p['pesan'], '*PERIHAL: PEMBERITAHUAN KEAMANAN AKUN (PIN)*')
+                && str_contains($p['pesan'], 'Yth. Bapak/Ibu Rina Karyawan')
+                && str_contains($p['pesan'], '• Alamat IP : 10.10.1.5');
+        });
     }
 }

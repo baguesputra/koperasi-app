@@ -414,23 +414,28 @@ class PersetujuanPinjamanService
         );
 
         $cicilanPertama = $pinjaman->angsuran()->orderBy('cicilan_ke')->first();
-        $jatuhTempoPertamaLabel = $cicilanPertama?->tanggal_jatuh_tempo?->locale('id')->translatedFormat('d F Y') ?? '-';
+        $jatuhTempoPertamaLabel = WaPesan::tanggal($cicilanPertama?->tanggal_jatuh_tempo);
 
-        $isiTransfer = "Dengan hormat,\n\nDana pinjaman Anda telah *DICAIRKAN / DITRANSFER* oleh Bendahara Koperasi pada "
-            .$tglCair->copy()->locale('id')->translatedFormat('d F Y').".\n\nRincian pencairan:\n"
-            ."- Nomor Referensi: #{$pinjaman->id}\n"
-            ."- Nomor Dokumen: {$pinjaman->nomor_dokumen}\n"
-            .'- Nominal ditransfer: '.WaPesan::rupiah($nominalFinal).' ('.TerbilangHelper::angkaKeTerbilang($nominalFinal)." rupiah)\n"
-            ."- Tenor: {$tenorFinal} bulan\n"
-            .'- Bunga: '.$pinjaman->persentase_bunga."% per bulan (metode menurun)\n"
-            .'- Rekening tujuan: '.$pinjaman->snapshot_bank.' '.$pinjaman->snapshot_no_rekening.' a.n. '.$pinjaman->snapshot_atas_nama."\n"
-            ."- Jatuh tempo angsuran ke-1: *{$jatuhTempoPertamaLabel}*\n\n"
+        $isiTransfer = 'Dana pinjaman Bapak/Ibu telah *DICAIRKAN* pada '.WaPesan::tanggal($tglCair)." dengan rincian berikut:\n\n"
+            .WaPesan::rincian([
+                'Nomor Dokumen' => $pinjaman->nomor_dokumen,
+                'Nominal Ditransfer' => '*'.WaPesan::rupiah($nominalFinal).'*',
+                'Tenor' => "{$tenorFinal} bulan",
+                'Rekening Tujuan' => "{$pinjaman->snapshot_bank} {$pinjaman->snapshot_no_rekening} a.n. {$pinjaman->snapshot_atas_nama}",
+                'Jatuh Tempo Angsuran Ke-1' => "*{$jatuhTempoPertamaLabel}*",
+            ])
+            ."\n\n"
             .($fileMeta
-                ? "Terlampir *Bukti Transfer Pencairan* pada pesan ini. Selanjutnya dokumen *Bukti Peminjaman & Jadwal Angsuran* akan dikirimkan pada pesan berikutnya.\n\n"
-                : "Anda juga dapat memantau rincian jadwal angsuran di Portal Anggota.\n\n")
-            .'Terima kasih atas kepercayaan Anda.';
+                ? 'Terlampir bukti transfer pencairan. Dokumen resmi *Bukti Peminjaman & Jadwal Angsuran* dikirim pada pesan berikutnya.'
+                : 'Jadwal angsuran lengkap dapat dilihat melalui Portal Anggota.');
 
-        $pesanTransfer = WaPesan::susun($pinjaman->anggota->nama, $pinjaman->anggota->no_karyawan, $isiTransfer);
+        $pesanTransfer = WaPesan::susun(
+            $pinjaman->anggota->nama,
+            $pinjaman->anggota->no_karyawan,
+            $isiTransfer,
+            perihal: 'PENCAIRAN DANA PINJAMAN',
+            ringkas: true,
+        );
         if ($fileMeta && $buktiBytes !== null) {
             WaService::keAnggotaDokumen(
                 $pinjaman->anggota,
@@ -444,12 +449,18 @@ class PersetujuanPinjamanService
             WaService::keAnggota($pinjaman->anggota, 'pinjaman_dicairkan', $pesanTransfer);
         }
 
-        $isiDokumen = "Berikut terlampir dokumen resmi *Bukti Peminjaman & Jadwal Angsuran* untuk Pinjaman #{$pinjaman->id} ({$pinjaman->nomor_dokumen}). Mohon lakukan pembayaran angsuran sesuai tanggal jatuh tempo yang tercantum.";
+        $isiDokumen = "Terlampir dokumen resmi *Bukti Peminjaman & Jadwal Angsuran* ({$pinjaman->nomor_dokumen}). Mohon melakukan pembayaran angsuran sesuai jadwal jatuh tempo yang tercantum.";
         WaService::keAnggotaDokumen(
             $pinjaman->anggota,
             'pinjaman_bukti_akad',
-            WaPesan::susun($pinjaman->anggota->nama, $pinjaman->anggota->no_karyawan, $isiDokumen),
-            Pdf::loadView('wa.bukti-pinjaman', $pinjaman->dataBukti())->output(),
+            WaPesan::susun(
+                $pinjaman->anggota->nama,
+                $pinjaman->anggota->no_karyawan,
+                $isiDokumen,
+                perihal: 'BUKTI PEMINJAMAN & JADWAL ANGSURAN',
+                ringkas: true,
+            ),
+            Pdf::loadView('pinjaman.cetak_bukti', $pinjaman->dataBukti())->output(),
             "Bukti-Peminjaman-{$pinjaman->id}.pdf",
             'application/pdf',
         );
@@ -461,24 +472,25 @@ class PersetujuanPinjamanService
         $nominalFinal = (float) ($pinjaman->nominal_disetujui ?? $pinjaman->nominal);
         $tenorFinal = (int) ($pinjaman->tenor_disetujui ?? $pinjaman->tenor_bulan);
 
-        $isi = "Dengan hormat,\n\nSelamat! Pengajuan pinjaman Anda telah *DISETUJUI* oleh Ketua Koperasi pada "
-            .now()->locale('id')->translatedFormat('d F Y').".\n\nRincian persetujuan:\n"
-            ."- Nomor Referensi: #{$pinjaman->id}\n"
-            .'- Nominal diminta: '.WaPesan::rupiah($pinjaman->nominal_diminta ?? $nominalFinal)."\n"
-            .($pinjaman->nominal_disetujui_bendahara ? '- Nominal usulan Bendahara: '.WaPesan::rupiah($pinjaman->nominal_disetujui_bendahara)."\n" : '')
-            .'- Nominal disetujui: '.WaPesan::rupiah($nominalFinal).' ('.TerbilangHelper::angkaKeTerbilang($nominalFinal)." rupiah)\n"
-            ."- Tenor: {$tenorFinal} bulan\n"
-            .'- Bunga: '.$pinjaman->persentase_bunga."% per bulan (metode menurun)\n"
-            .'- Rekening tujuan: '.$pinjaman->snapshot_bank.' '.$pinjaman->snapshot_no_rekening.' a.n. '.$pinjaman->snapshot_atas_nama."\n\n"
-            ."*Informasi Pencairan:*\n"
-            .'Dana pinjaman akan *dicairkan pada akhir bulan* oleh Bendahara Koperasi. '
-            ."Pemberitahuan lanjutan beserta *bukti transfer* akan kami kirimkan kembali melalui WhatsApp setelah dana ditransfer.\n\n"
-            .'Terima kasih atas kepercayaan Anda.';
+        $isi = 'Pengajuan pinjaman Bapak/Ibu telah *DISETUJUI* oleh Pengurus Koperasi pada '.WaPesan::tanggal(now())." dengan rincian berikut:\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi' => "#{$pinjaman->id}",
+                'Nominal Disetujui' => '*'.WaPesan::rupiah($nominalFinal).'* _('.TerbilangHelper::angkaKeTerbilang($nominalFinal).' rupiah)_',
+                'Tenor' => "{$tenorFinal} bulan",
+                'Jasa Pinjaman' => "{$pinjaman->persentase_bunga}% per bulan (menurun)",
+                'Rekening Tujuan' => "{$pinjaman->snapshot_bank} {$pinjaman->snapshot_no_rekening} a.n. {$pinjaman->snapshot_atas_nama}",
+            ])
+            ."\n\nDana dijadwalkan untuk dicairkan pada akhir bulan berjalan. Bukti transfer dan dokumen Bukti Peminjaman akan dikirimkan melalui WhatsApp setelah pencairan selesai.";
 
         WaService::keAnggota(
             $pinjaman->anggota,
             'pinjaman_disetujui_ketua',
-            WaPesan::susun($pinjaman->anggota->nama, $pinjaman->anggota->no_karyawan, $isi),
+            WaPesan::susun(
+                $pinjaman->anggota->nama,
+                $pinjaman->anggota->no_karyawan,
+                $isi,
+                perihal: 'PERSETUJUAN PENGAJUAN PINJAMAN',
+            ),
         );
     }
 
@@ -588,31 +600,43 @@ class PersetujuanPinjamanService
 
         $pinjaman->refresh();
 
-        $isi = "Dengan hormat,\n\nPencairan pengajuan pinjaman Anda dengan rincian berikut:\n\n"
-            ."- Nomor Referensi: #{$pinjaman->id}\n"
-            .'- Nominal disetujui: '.WaPesan::rupiah((float) ($pinjaman->nominal_disetujui ?? $pinjaman->nominal))."\n"
-            ."- Tenor: {$pinjaman->tenor_bulan} bulan\n\n"
-            ."telah *DIBATALKAN* oleh Bendahara Koperasi sebelum dana ditransfer.\n"
-            ."Alasan: {$alasanBersih}\n\n"
-            .'Apabila terdapat pertanyaan atau Anda ingin mengajukan ulang, silakan hubungi Bendahara atau ajukan kembali melalui Portal Anggota.';
+        $isi = "Pencairan pinjaman Bapak/Ibu *DIBATALKAN* oleh Pengurus Koperasi sebelum dana ditransfer.\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi' => "#{$pinjaman->id}",
+                'Nominal' => WaPesan::rupiah((float) ($pinjaman->nominal_disetujui ?? $pinjaman->nominal)),
+                'Tenor' => "{$pinjaman->tenor_bulan} bulan",
+                'Alasan' => $alasanBersih,
+            ])
+            ."\n\nApabila memerlukan penjelasan lebih lanjut atau ingin mengajukan kembali, silakan menghubungi Pengurus Koperasi.";
 
         WaService::keAnggota(
             $pinjaman->anggota,
             'pinjaman_dibatalkan',
-            WaPesan::susun($pinjaman->anggota->nama, $pinjaman->anggota->no_karyawan, $isi)
+            WaPesan::susun(
+                $pinjaman->anggota->nama,
+                $pinjaman->anggota->no_karyawan,
+                $isi,
+                perihal: 'PEMBATALAN PENCAIRAN PINJAMAN',
+            )
         );
     }
 
     private function pesanDitolak(string $oleh, Pinjaman $pinjaman, string $catatan): string
     {
-        $isi = "Dengan hormat,\n\nMohon maaf, pengajuan pinjaman Anda dengan rincian berikut:\n\n"
-            ."- Nomor Referensi: #{$pinjaman->id}\n"
-            .'- Nominal diminta: '.WaPesan::rupiah($pinjaman->nominal_diminta ?? $pinjaman->nominal)."\n"
-            .'- Tenor diminta: '.($pinjaman->tenor_diminta ?? $pinjaman->tenor_bulan)." bulan\n\n"
-            ."telah *DITOLAK* oleh {$oleh}."
-            .($catatan ? "\n\nCatatan: {$catatan}" : '')
-            ."\n\nApabila terdapat pertanyaan lebih lanjut, silakan menghubungi pengurus atau Bendahara Koperasi.";
+        $isi = "Pengajuan pinjaman Bapak/Ibu *TIDAK DISETUJUI* oleh Pengurus Koperasi.\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi' => "#{$pinjaman->id}",
+                'Nominal Diajukan' => WaPesan::rupiah($pinjaman->nominal_diminta ?? $pinjaman->nominal),
+                'Tenor Diajukan' => ($pinjaman->tenor_diminta ?? $pinjaman->tenor_bulan).' bulan',
+                'Catatan' => $catatan ?: null,
+            ])
+            ."\n\nUntuk informasi lebih lanjut, silakan menghubungi Pengurus Koperasi.";
 
-        return WaPesan::susun($pinjaman->anggota->nama, $pinjaman->anggota->no_karyawan, $isi);
+        return WaPesan::susun(
+            $pinjaman->anggota->nama,
+            $pinjaman->anggota->no_karyawan,
+            $isi,
+            perihal: 'HASIL PENGAJUAN PINJAMAN',
+        );
     }
 }

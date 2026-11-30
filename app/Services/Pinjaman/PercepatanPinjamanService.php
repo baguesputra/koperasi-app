@@ -5,6 +5,7 @@ namespace App\Services\Pinjaman;
 use App\Models\AuditLog;
 use App\Models\PengajuanPercepatan;
 use App\Models\Pinjaman;
+use App\Models\User;
 use App\Services\Wa\WaPesan;
 use App\Services\Wa\WaService;
 use Illuminate\Support\Facades\DB;
@@ -87,33 +88,50 @@ class PercepatanPinjamanService
         );
 
         $labelTipe = self::labelTipe($tipe);
+        $perubahanTenor = $pengajuan->tenor_baru
+            ? "{$pengajuan->tenor_lama} bulan menjadi *{$pengajuan->tenor_baru} bulan*"
+            : null;
 
         WaService::keAnggota(
             $pinjaman->anggota,
             'perubahan_tenor_diajukan',
-            WaPesan::susun($pinjaman->anggota->nama, $pinjaman->anggota->no_karyawan,
-                'Pengajuan perubahan jadwal angsuran Anda telah kami terima pada '.now()->translatedFormat('d F Y')." dengan rincian sebagai berikut:\n\n"
-                ."- Nomor Referensi Pinjaman: #{$pinjaman->id}\n"
-                .'- Nominal Pinjaman: '.WaPesan::rupiah($pinjaman->nominal)."\n"
-                ."- Jenis Pengajuan: {$labelTipe}\n"
-                .($pengajuan->tenor_baru ? "- Tenor: {$pengajuan->tenor_lama} bulan menjadi *{$pengajuan->tenor_baru} bulan*\n" : '')
-                ."- Keterangan: {$keterangan}\n\n"
-                .'Status saat ini: *Menunggu verifikasi Bendahara*.'
-                .' Pemberitahuan selanjutnya akan kami sampaikan melalui WhatsApp ini.')
+            WaPesan::susun(
+                $pinjaman->anggota->nama,
+                $pinjaman->anggota->no_karyawan,
+                'Pengajuan perubahan jadwal angsuran Bapak/Ibu telah kami terima pada '.WaPesan::tanggal(now())." dengan rincian berikut:\n\n"
+                .WaPesan::rincian([
+                    'Nomor Referensi Pinjaman' => "#{$pinjaman->id}",
+                    'Jenis Pengajuan' => $labelTipe,
+                    'Perubahan Tenor' => $perubahanTenor,
+                    'Keterangan' => $keterangan,
+                ])
+                ."\n\nStatus : *Dalam Proses Verifikasi Pengurus Koperasi*\n\n"
+                .'Pemberitahuan hasil pengajuan akan disampaikan melalui WhatsApp ini.',
+                perihal: 'PENERIMAAN PENGAJUAN PERUBAHAN JADWAL ANGSURAN',
+            )
         );
 
         WaService::kePengurus(
             'perubahan_tenor_diajukan',
-            WaPesan::susun(null, null,
-                "Notifikasi Pengajuan Perubahan Jadwal Angsuran\n\n"
-                ."Telah diterima pengajuan perubahan dengan rincian sebagai berikut:\n\n"
-                ."- Pemohon: {$pinjaman->anggota->nama} (No. Karyawan: {$pinjaman->anggota->no_karyawan})\n"
-                ."- Nomor Referensi Pinjaman: #{$pinjaman->id}\n"
-                .'- Nominal Pinjaman: '.WaPesan::rupiah($pinjaman->nominal)."\n"
-                ."- Jenis Pengajuan: {$labelTipe}\n"
-                .($pengajuan->tenor_baru ? "- Tenor: {$pengajuan->tenor_lama} bulan menjadi {$pengajuan->tenor_baru} bulan\n" : '')
-                ."- Keterangan: {$keterangan}\n\n"
-                .'Mohon lakukan verifikasi melalui sistem koperasi.')
+            fn (User $user, string $jabatan) => WaPesan::susun(
+                $user->anggota->nama,
+                null,
+                "Terdapat pengajuan perubahan jadwal angsuran yang memerlukan verifikasi dengan rincian berikut:\n\n"
+                .WaPesan::rincian([
+                    'Pemohon' => $pinjaman->anggota->nama,
+                    'No. Karyawan' => $pinjaman->anggota->no_karyawan,
+                    'Nomor Referensi Pinjaman' => "#{$pinjaman->id}",
+                    'Nominal Pinjaman' => WaPesan::rupiah($pinjaman->nominal),
+                    'Jenis Pengajuan' => $labelTipe,
+                    'Perubahan Tenor' => $pengajuan->tenor_baru ? "{$pengajuan->tenor_lama} bulan menjadi {$pengajuan->tenor_baru} bulan" : null,
+                    'Keterangan' => $keterangan,
+                ])
+                ."\n\nMohon melakukan verifikasi melalui Sistem Informasi Koperasi Karyawan.",
+                perihal: 'VERIFIKASI PERUBAHAN JADWAL ANGSURAN',
+                jabatan: $jabatan,
+            ),
+            roles: $mandiriBendahara ? 'ketua_koperasi' : 'bendahara',
+            kecualiUserId: $pinjaman->anggota?->user_id,
         );
 
         return $pengajuan;
@@ -364,23 +382,40 @@ class PercepatanPinjamanService
             ]
         );
 
-        $labelBulan = $bulanBerlaku === 'bulan_ini' ? 'bulan ini ('.now()->translatedFormat('F Y').')' : 'bulan depan ('.now()->addMonthNoOverflow()->translatedFormat('F Y').')';
-        $isi = 'Selamat! Pengajuan '.self::labelTipe($pengajuan->tipe)." Anda untuk pinjaman #{$pengajuan->pinjaman->id} ("
-            .WaPesan::rupiah($pengajuan->pinjaman->nominal).") telah *DISETUJUI* dan berlaku mulai {$labelBulan}."
-            .($catatanKetua ? "\n\nCatatan: {$catatanKetua}" : '')
-            ."\n\nJadwal angsuran terbaru dapat dilihat pada sistem koperasi. Terima kasih.";
+        $mulaiBerlaku = $bulanBerlaku === 'bulan_ini'
+            ? WaPesan::bulanTahun(now())
+            : WaPesan::bulanTahun(now()->addMonthNoOverflow());
+
+        $catatanAnggota = ($catatanKetua && ! str_starts_with($catatanKetua, 'Disetujui tanpa self-approval'))
+            ? $catatanKetua
+            : null;
+
+        $isi = "Pengajuan perubahan jadwal angsuran Bapak/Ibu telah *DISETUJUI* oleh Pengurus Koperasi dengan rincian berikut:\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi Pinjaman' => "#{$pengajuan->pinjaman->id}",
+                'Jenis Pengajuan' => self::labelTipe($pengajuan->tipe),
+                'Tenor Baru' => $pengajuan->tenor_baru ? "{$pengajuan->tenor_baru} bulan" : null,
+                'Mulai Berlaku' => "*{$mulaiBerlaku}*",
+                'Catatan' => $catatanAnggota,
+            ])
+            ."\n\nJadwal angsuran terbaru dapat dilihat melalui Portal Anggota.";
 
         WaService::keAnggota(
             $pengajuan->pinjaman->anggota,
             'perubahan_tenor_disetujui_ketua',
-            WaPesan::susun($pengajuan->pinjaman->anggota->nama, $pengajuan->pinjaman->anggota->no_karyawan, $isi)
+            WaPesan::susun(
+                $pengajuan->pinjaman->anggota->nama,
+                $pengajuan->pinjaman->anggota->no_karyawan,
+                $isi,
+                perihal: 'PERSETUJUAN PERUBAHAN JADWAL ANGSURAN',
+            )
         );
     }
 
     private static function labelTipe(string $tipe): string
     {
         return match ($tipe) {
-            'percepat' => 'Percepatan Pelunasan (tenor diperpendek)',
+            'percepat' => 'Percepatan Pelunasan',
             'perpanjang' => 'Perpanjangan Tenor',
             'lunas_total' => 'Pelunasan Total',
             default => ucfirst($tipe),
@@ -389,11 +424,19 @@ class PercepatanPinjamanService
 
     private static function pesanDitolak(string $oleh, PengajuanPercepatan $p, string $catatan): string
     {
-        $isi = 'Mohon maaf, pengajuan '.self::labelTipe($p->tipe)." Anda untuk pinjaman #{$p->pinjaman->id} ("
-            .WaPesan::rupiah($p->pinjaman->nominal).") telah *DITOLAK* oleh {$oleh}."
-            .($catatan ? "\n\nCatatan: {$catatan}" : '')
-            ."\n\nApabila terdapat pertanyaan lebih lanjut, silakan menghubungi pengurus atau Bendahara Koperasi.";
+        $isi = "Pengajuan perubahan jadwal angsuran Bapak/Ibu *TIDAK DISETUJUI* oleh Pengurus Koperasi.\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi Pinjaman' => "#{$p->pinjaman->id}",
+                'Jenis Pengajuan' => self::labelTipe($p->tipe),
+                'Catatan' => $catatan ?: null,
+            ])
+            ."\n\nUntuk informasi lebih lanjut, silakan menghubungi Pengurus Koperasi.";
 
-        return WaPesan::susun($p->pinjaman->anggota->nama, $p->pinjaman->anggota->no_karyawan, $isi);
+        return WaPesan::susun(
+            $p->pinjaman->anggota->nama,
+            $p->pinjaman->anggota->no_karyawan,
+            $isi,
+            perihal: 'HASIL PENGAJUAN PERUBAHAN JADWAL ANGSURAN',
+        );
     }
 }

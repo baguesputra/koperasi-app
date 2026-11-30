@@ -2,7 +2,6 @@
 
 namespace App\Services\Anggota;
 
-use App\Helpers\TerbilangHelper;
 use App\Models\Anggota;
 use App\Models\Angsuran;
 use App\Models\AngsuranPercepatan;
@@ -759,11 +758,7 @@ class ResignService
         return true;
     }
 
-    /**
-     * Tautan rincian publik bertanda tangan. Kedaluwarsa mengikuti
-     * tanggal_resign; bila sudah lewat, fallback +30 hari dari sekarang.
-     */
-    public function tautanRincian(Anggota $anggota): string
+    private function batasTautan(Anggota $anggota): Carbon
     {
         $batas = $anggota->tanggal_resign
             ? Carbon::parse($anggota->tanggal_resign)->endOfDay()
@@ -773,58 +768,88 @@ class ResignService
             $batas = now()->addDays(30);
         }
 
-        return URL::temporarySignedRoute('verifikasi.resign', $batas, ['anggota' => $anggota->id]);
+        return $batas;
+    }
+
+    /**
+     * Tautan rincian publik bertanda tangan.
+     */
+    public function tautanRincian(Anggota $anggota): string
+    {
+        return URL::temporarySignedRoute('verifikasi.resign', $this->batasTautan($anggota), ['anggota' => $anggota->id]);
     }
 
     private function kirimWaMenunggu(Anggota $anggota, array $settlement, string $jatuhTempo): void
     {
         $tautan = $this->tautanRincian($anggota);
-        $batasTampil = Carbon::parse($anggota->tanggal_resign)->translatedFormat('d F Y');
+        $batasTampil = WaPesan::tanggal($this->batasTautan($anggota));
 
-        $isi = "Dengan hormat,\n\nProses pengunduran diri Bapak/Ibu dari keanggotaan koperasi telah kami catat dengan rincian:\n\n"
-            .'- Simpanan pokok + wajib: '.WaPesan::rupiah($settlement['simpanan_pokok_total'] + $settlement['simpanan_wajib_total'])."\n"
-            .'- Dialokasikan untuk pelunasan: '.WaPesan::rupiah($settlement['terpakai_pelunasan'])."\n"
-            .'- Sisa cicilan akhir: '.WaPesan::rupiah($settlement['shortfall'])."\n"
-            .'- Jatuh tempo cicilan akhir: '.Carbon::parse($jatuhTempo)->translatedFormat('d F Y')."\n\n"
-            ."Mohon selesaikan sisa cicilan akhir sebelum tanggal jatuh tempo. Rincian lengkap dapat dilihat pada tautan berikut (berlaku sampai {$batasTampil}, atau 30 hari bila sudah lewat):\n{$tautan}\n\n"
-            .'Terima kasih.';
+        $isi = "Pengunduran diri Bapak/Ibu dari keanggotaan koperasi telah dicatat dengan rincian berikut:\n\n"
+            .WaPesan::rincian([
+                'Total Simpanan (Pokok + Wajib)' => WaPesan::rupiah($settlement['simpanan_pokok_total'] + $settlement['simpanan_wajib_total']),
+                'Alokasi Pelunasan Pinjaman' => WaPesan::rupiah($settlement['terpakai_pelunasan']),
+                'Sisa Kewajiban Akhir' => WaPesan::rupiah($settlement['shortfall']),
+                'Jatuh Tempo Pembayaran' => WaPesan::tanggal($jatuhTempo),
+            ])
+            ."\n\nMohon menyelesaikan sisa kewajiban sebelum tanggal jatuh tempo. Rincian lengkap (berlaku hingga {$batasTampil}):\n{$tautan}";
 
-        WaService::keAnggota($anggota, 'resign_menunggu', WaPesan::susun($anggota->nama, $anggota->no_karyawan, $isi));
+        WaService::keAnggota(
+            $anggota,
+            'resign_menunggu',
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                $isi,
+                perihal: 'PENCATATAN PENGUNDURAN DIRI KEANGGOTAAN',
+            )
+        );
     }
 
     private function kirimWaFinal(Anggota $anggota, array $settlement): void
     {
         $tautan = $this->tautanRincian($anggota);
-        $batasTampil = Carbon::parse($anggota->tanggal_resign)->translatedFormat('d F Y');
+        $batasTampil = WaPesan::tanggal($this->batasTautan($anggota));
 
-        $isi = "Dengan hormat,\n\nSisa cicilan akhir Bapak/Ibu telah lunas. Pengunduran diri dari keanggotaan koperasi kini *SELESAI*.\n\n"
-            ."Rincian penyelesaian dapat dilihat pada tautan berikut (berlaku sampai {$batasTampil}, atau 30 hari bila sudah lewat):\n{$tautan}\n\n"
-            .'Terima kasih atas kepercayaan Bapak/Ibu selama menjadi anggota.';
+        $isi = "Sisa kewajiban akhir Bapak/Ibu telah dilunasi. Pengunduran diri dari keanggotaan koperasi berstatus *SELESAI*.\n\n"
+            ."Rincian penyelesaian (berlaku hingga {$batasTampil}):\n{$tautan}";
 
-        WaService::keAnggota($anggota, 'resign_selesai', WaPesan::susun($anggota->nama, $anggota->no_karyawan, $isi));
+        WaService::keAnggota(
+            $anggota,
+            'resign_selesai',
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                $isi,
+                perihal: 'PENYELESAIAN PENGUNDURAN DIRI KEANGGOTAAN',
+            )
+        );
     }
 
     private function kirimWaResignTanpaPengembalian(Anggota $anggota, array $settlement): void
     {
         $tautan = $this->tautanRincian($anggota);
         $docNo = $settlement['doc_no'] ?? '-';
-        $tglResign = $anggota->tanggal_resign
-            ? Carbon::parse($anggota->tanggal_resign)->locale('id')->translatedFormat('d F Y')
-            : '-';
+        $tglResign = WaPesan::tanggal($anggota->tanggal_resign);
 
-        $isi = "Dengan hormat,\n\nProses pengunduran diri (resign) keanggotaan koperasi Bapak/Ibu telah *SELESAI* diproses pada {$tglResign}.\n\n"
-            ."Rincian penyelesaian:\n"
-            ."- Nomor Dokumen: {$docNo}\n"
-            .'- Simpanan Pokok + Wajib: '.WaPesan::rupiah(($settlement['simpanan_pokok_total'] ?? 0) + ($settlement['simpanan_wajib_total'] ?? 0))."\n"
-            .'- Dialokasikan untuk pelunasan pinjaman: '.WaPesan::rupiah($settlement['tagihan_pelunasan'] ?? 0)."\n"
-            ."- Sisa dikembalikan: Rp 0\n\n"
-            ."Terlampir dokumen resmi *Slip Pengembalian Simpanan*. Rincian daring juga dapat dibuka pada tautan berikut:\n{$tautan}\n\n"
-            .'Terima kasih atas kebersamaan Anda bersama koperasi.';
+        $isi = "Pengunduran diri Bapak/Ibu dari keanggotaan koperasi telah *SELESAI* diproses pada {$tglResign}.\n\n"
+            .WaPesan::rincian([
+                'Nomor Dokumen' => $docNo,
+                'Total Simpanan (Pokok + Wajib)' => WaPesan::rupiah(($settlement['simpanan_pokok_total'] ?? 0) + ($settlement['simpanan_wajib_total'] ?? 0)),
+                'Alokasi Pelunasan Pinjaman' => WaPesan::rupiah($settlement['tagihan_pelunasan'] ?? 0),
+                'Sisa Pengembalian' => 'Rp 0',
+            ])
+            ."\n\nTerlampir dokumen resmi *Slip Pengembalian Simpanan*. Rincian daring:\n{$tautan}";
 
         WaService::keAnggotaDokumen(
             $anggota,
             'resign_selesai_tanpa_transfer',
-            WaPesan::susun($anggota->nama, $anggota->no_karyawan, $isi),
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                $isi,
+                perihal: 'PENYELESAIAN PENGUNDURAN DIRI KEANGGOTAAN',
+                ringkas: true,
+            ),
             Pdf::loadView('anggota.slip_resign', $anggota->dataSlipResign())->output(),
             "Slip-Resign-{$anggota->no_karyawan}.pdf",
             'application/pdf',
@@ -848,33 +873,39 @@ class ResignService
             ? trim(($rek['nama_bank'] ? $rek['nama_bank'].' ' : '').$rek['no_rekening'].(! empty($rek['atas_nama']) ? " a.n. {$rek['atas_nama']}" : ''))
             : '-';
 
-        $rincianBaris = [];
+        $items = ['Nomor Dokumen' => $docNo];
+        if (($settlement['tagihan_pelunasan'] ?? 0) > 0) {
+            $items['Pelunasan Pinjaman'] = WaPesan::rupiah($settlement['tagihan_pelunasan']);
+        }
         if (($settlement['kembali_pokok'] ?? 0) > 0) {
-            $rincianBaris[] = '- Kembali Simpanan Pokok: '.WaPesan::rupiah($settlement['kembali_pokok']);
+            $items['Simpanan Pokok'] = WaPesan::rupiah($settlement['kembali_pokok']);
         }
         if (($settlement['kembali_wajib'] ?? 0) > 0) {
-            $rincianBaris[] = '- Kembali Simpanan Wajib: '.WaPesan::rupiah($settlement['kembali_wajib']);
+            $items['Simpanan Wajib'] = WaPesan::rupiah($settlement['kembali_wajib']);
         }
         if (($settlement['kembali_tabungan'] ?? 0) > 0) {
-            $rincianBaris[] = '- Kembali Tabungan (+ Bunga Pro-Rata): '.WaPesan::rupiah($settlement['kembali_tabungan']);
+            $items['Tabungan'] = WaPesan::rupiah($settlement['kembali_tabungan']);
+        }
+        $items['Total Diterima'] = '*'.WaPesan::rupiah($total).'*';
+        $items['Metode'] = $metode;
+        if ($akunKas === 'bank') {
+            $items['Rekening'] = $rekTampil;
         }
 
-        $isi = "Dengan hormat,\n\nPengembalian hak simpanan/tabungan resign Anda telah *DICAIRKAN / DITRANSFER* oleh Bendahara Koperasi pada "
-            .$tglCair->copy()->locale('id')->translatedFormat('d F Y').".\n\n"
-            ."Rincian penyelesaian:\n"
-            ."- Nomor Dokumen: {$docNo}\n"
-            .(($settlement['tagihan_pelunasan'] ?? 0) > 0 ? '- Dipotong pelunasan pinjaman: '.WaPesan::rupiah($settlement['tagihan_pelunasan'])."\n" : '')
-            .(implode("\n", $rincianBaris) !== '' ? implode("\n", $rincianBaris)."\n" : '')
-            .'- *Total Diterima*: '.WaPesan::rupiah($total).' ('.TerbilangHelper::angkaKeTerbilang($total)." rupiah)\n"
-            ."- Metode: {$metode}\n"
-            .($akunKas === 'bank' ? "- Rekening Tujuan: {$rekTampil}\n" : '')
-            ."\nRincian lengkap dapat dibuka di:\n{$tautan}\n\n"
+        $isi = 'Hak simpanan/tabungan pengunduran diri Bapak/Ibu telah *DICAIRKAN* pada '.WaPesan::tanggal($tglCair).".\n\n"
+            .WaPesan::rincian($items)
+            ."\n\nRincian daring:\n{$tautan}"
             .($fileMeta
-                ? "Terlampir *Bukti Transfer Pencairan* pada pesan ini. Dokumen resmi *Slip Pengembalian Simpanan (PDF)* dikirimkan pada pesan berikutnya.\n\n"
-                : '')
-            .'Terima kasih atas kebersamaan dan kepercayaan Anda selama menjadi anggota koperasi.';
+                ? "\n\nTerlampir bukti pencairan. *Slip Pengembalian Simpanan (PDF)* dikirim pada pesan berikutnya."
+                : '');
 
-        $pesan = WaPesan::susun($anggota->nama, $anggota->no_karyawan, $isi);
+        $pesan = WaPesan::susun(
+            $anggota->nama,
+            $anggota->no_karyawan,
+            $isi,
+            perihal: 'PENCAIRAN HAK PENGUNDURAN DIRI',
+            ringkas: true,
+        );
         if ($fileMeta && $buktiBytes !== null) {
             WaService::keAnggotaDokumen(
                 $anggota,
@@ -888,11 +919,17 @@ class ResignService
             WaService::keAnggota($anggota, 'resign_dicairkan', $pesan);
         }
 
-        $isiSlip = "Berikut terlampir dokumen resmi *Slip Pengembalian Simpanan Resign* ({$docNo}) atas nama {$anggota->nama}.";
+        $isiSlip = "Terlampir dokumen resmi *Slip Pengembalian Simpanan* ({$docNo}) atas nama {$anggota->nama}.";
         WaService::keAnggotaDokumen(
             $anggota,
             'resign_slip_pdf',
-            WaPesan::susun($anggota->nama, $anggota->no_karyawan, $isiSlip),
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                $isiSlip,
+                perihal: 'SLIP PENGEMBALIAN SIMPANAN',
+                ringkas: true,
+            ),
             Pdf::loadView('anggota.slip_resign', $anggota->dataSlipResign())->output(),
             "Slip-Resign-{$anggota->no_karyawan}.pdf",
             'application/pdf',

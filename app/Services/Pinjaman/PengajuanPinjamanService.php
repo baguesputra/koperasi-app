@@ -2,7 +2,6 @@
 
 namespace App\Services\Pinjaman;
 
-use App\Helpers\TerbilangHelper;
 use App\Models\Anggota;
 use App\Models\AuditLog;
 use App\Models\PengajuanLimit;
@@ -138,33 +137,51 @@ class PengajuanPinjamanService
             return $baru;
         });
 
-        $rincian = "- Nomor Referensi: #{$pinjaman->id}\n"
-            .'- Nominal: '.WaPesan::rupiah($nominal).' (terbilang: '.TerbilangHelper::angkaKeTerbilang($nominal)." rupiah)\n"
-            ."- Tenor: {$tenorBulan} bulan\n"
-            .'- Bunga: '.$pinjaman->persentase_bunga."% per bulan (metode menurun)\n"
-            ."- Keperluan: {$keperluan}\n"
-            .'- Rekening pencairan: '.$pinjaman->snapshot_bank.' '.$pinjaman->snapshot_no_rekening.' a.n. '.$pinjaman->snapshot_atas_nama;
+        $rincian = WaPesan::rincian([
+            'Nomor Referensi' => "#{$pinjaman->id}",
+            'Nominal Diajukan' => WaPesan::rupiah($nominal),
+            'Tenor' => "{$tenorBulan} bulan",
+            'Jasa Pinjaman' => "{$pinjaman->persentase_bunga}% per bulan (menurun)",
+            'Keperluan' => $keperluan,
+            'Rekening Pencairan' => "{$pinjaman->snapshot_bank} {$pinjaman->snapshot_no_rekening} a.n. {$pinjaman->snapshot_atas_nama}",
+        ]);
 
         WaService::keAnggota(
             $anggota,
             'pinjaman_diajukan',
-            WaPesan::susun($anggota->nama, $anggota->no_karyawan,
-                'Pengajuan pinjaman Anda telah kami terima pada '.now()->translatedFormat('d F Y')." dengan rincian sebagai berikut:\n\n{$rincian}\n\n"
-                .'Status saat ini: *Menunggu verifikasi Sekretaris*.'
-                .' Pemberitahuan selanjutnya akan kami sampaikan melalui WhatsApp ini.')
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                'Pengajuan pinjaman Bapak/Ibu telah kami terima pada '.WaPesan::tanggal(now())." dengan rincian berikut:\n\n"
+                ."{$rincian}\n\n"
+                ."Status : *Dalam Proses Verifikasi Pengurus Koperasi*\n\n"
+                .'Pemberitahuan hasil pengajuan akan disampaikan melalui WhatsApp ini.',
+                perihal: 'PENERIMAAN PENGAJUAN PINJAMAN',
+            )
         );
+
+        $roleTahapAwal = $pinjaman->status === 'approved_admin' ? 'bendahara' : 'sekretaris';
 
         WaService::kePengurus(
             'pinjaman_diajukan',
-            WaPesan::susun(null, null,
-                "Notifikasi Pengajuan Pinjaman\n\n"
-                ."Telah diterima pengajuan pinjaman baru dengan rincian sebagai berikut:\n\n"
-                ."- Pemohon: {$anggota->nama} (No. Karyawan: {$anggota->no_karyawan})\n"
-                ."- Nomor Referensi: #{$pinjaman->id}\n"
-                .'- Nominal: '.WaPesan::rupiah($nominal)."\n"
-                ."- Tenor: {$tenorBulan} bulan\n"
-                ."- Keperluan: {$keperluan}\n\n"
-                .'Mohon lakukan verifikasi melalui sistem koperasi.')
+            fn (User $user, string $jabatan) => WaPesan::susun(
+                $user->anggota->nama,
+                null,
+                "Terdapat pengajuan pinjaman baru yang memerlukan verifikasi dengan rincian berikut:\n\n"
+                .WaPesan::rincian([
+                    'Pemohon' => $anggota->nama,
+                    'No. Karyawan' => $anggota->no_karyawan,
+                    'Nomor Referensi' => "#{$pinjaman->id}",
+                    'Nominal Diajukan' => WaPesan::rupiah($nominal),
+                    'Tenor' => "{$tenorBulan} bulan",
+                    'Keperluan' => $keperluan,
+                ])
+                ."\n\nMohon melakukan verifikasi melalui Sistem Informasi Koperasi Karyawan.",
+                perihal: 'VERIFIKASI PENGAJUAN PINJAMAN',
+                jabatan: $jabatan,
+            ),
+            roles: $roleTahapAwal,
+            kecualiUserId: $pengaju->id,
         );
 
         return $pinjaman;
@@ -356,18 +373,24 @@ class PengajuanPinjamanService
             return $locked->fresh();
         });
 
-        $isiWa = "Dengan hormat,\n\nPengajuan pinjaman Anda dengan rincian berikut:\n\n"
-            ."- Nomor Referensi: #{$hasil->id}\n"
-            .'- Nominal: '.WaPesan::rupiah((float) $hasil->nominal)."\n"
-            ."- Tenor: {$hasil->tenor_bulan} bulan\n\n"
-            ."telah berhasil *DIBATALKAN* atas permintaan Anda.\n"
-            ."Alasan: {$alasanBersih}\n\n"
-            .'Anda dapat mengajukan pinjaman baru kapan saja melalui Portal Anggota apabila memenuhi ketentuan.';
+        $isiWa = "Pengajuan pinjaman Bapak/Ibu telah *DIBATALKAN* atas permintaan pemohon dengan rincian berikut:\n\n"
+            .WaPesan::rincian([
+                'Nomor Referensi' => "#{$hasil->id}",
+                'Nominal' => WaPesan::rupiah((float) $hasil->nominal),
+                'Tenor' => "{$hasil->tenor_bulan} bulan",
+                'Alasan' => $alasanBersih,
+            ])
+            ."\n\nPengajuan pinjaman baru dapat diajukan kembali melalui Portal Anggota sesuai ketentuan yang berlaku.";
 
         WaService::keAnggota(
             $anggota,
             'pinjaman_dibatalkan',
-            WaPesan::susun($anggota->nama, $anggota->no_karyawan, $isiWa)
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                $isiWa,
+                perihal: 'PEMBATALAN PENGAJUAN PINJAMAN',
+            )
         );
 
         return $hasil;

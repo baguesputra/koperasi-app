@@ -5,6 +5,7 @@ namespace App\Services\Pinjaman;
 use App\Models\Anggota;
 use App\Models\AuditLog;
 use App\Models\PengajuanLimit;
+use App\Models\User;
 use App\Services\Wa\WaPesan;
 use App\Services\Wa\WaService;
 use RuntimeException;
@@ -73,25 +74,40 @@ class PengajuanLimitService
         WaService::keAnggota(
             $anggota,
             'limit_diajukan',
-            WaPesan::susun($anggota->nama, $anggota->no_karyawan,
-                'Pengajuan kenaikan limit pinjaman Anda telah kami terima pada '.now()->translatedFormat('d F Y')." dengan rincian sebagai berikut:\n\n"
-                .'- Limit saat ini: '.WaPesan::rupiah($limitSaatIni)."\n"
-                .'- Limit diajukan: '.WaPesan::rupiah($limitDiminta)."\n"
-                ."- Keterangan: {$keterangan}\n\n"
-                .'Status saat ini: *Menunggu verifikasi Bendahara*.'
-                .' Pemberitahuan selanjutnya akan kami sampaikan melalui WhatsApp ini.')
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                'Pengajuan kenaikan limit pinjaman Bapak/Ibu telah kami terima pada '.WaPesan::tanggal(now())." dengan rincian berikut:\n\n"
+                .WaPesan::rincian([
+                    'Limit Saat Ini' => WaPesan::rupiah($limitSaatIni),
+                    'Limit Diajukan' => WaPesan::rupiah($limitDiminta),
+                    'Keterangan' => $keterangan,
+                ])
+                ."\n\nStatus : *Dalam Proses Verifikasi Pengurus Koperasi*\n\n"
+                .'Pemberitahuan hasil pengajuan akan disampaikan melalui WhatsApp ini.',
+                perihal: 'PENERIMAAN PENGAJUAN KENAIKAN LIMIT',
+            )
         );
 
         WaService::kePengurus(
             'limit_diajukan',
-            WaPesan::susun(null, null,
-                "Notifikasi Pengajuan Kenaikan Limit\n\n"
-                ."Telah diterima pengajuan kenaikan limit pinjaman dengan rincian sebagai berikut:\n\n"
-                ."- Pemohon: {$anggota->nama} (No. Karyawan: {$anggota->no_karyawan})\n"
-                .'- Limit saat ini: '.WaPesan::rupiah($limitSaatIni)."\n"
-                .'- Limit diajukan: '.WaPesan::rupiah($limitDiminta)."\n"
-                ."- Keterangan: {$keterangan}\n\n"
-                .'Mohon lakukan verifikasi melalui sistem koperasi.')
+            fn (User $user, string $jabatan) => WaPesan::susun(
+                $user->anggota->nama,
+                null,
+                "Terdapat pengajuan kenaikan limit pinjaman yang memerlukan verifikasi dengan rincian berikut:\n\n"
+                .WaPesan::rincian([
+                    'Pemohon' => $anggota->nama,
+                    'No. Karyawan' => $anggota->no_karyawan,
+                    'Limit Saat Ini' => WaPesan::rupiah($limitSaatIni),
+                    'Limit Diajukan' => WaPesan::rupiah($limitDiminta),
+                    'Keterangan' => $keterangan,
+                ])
+                ."\n\nMohon melakukan verifikasi melalui Sistem Informasi Koperasi Karyawan.",
+                perihal: 'VERIFIKASI PENGAJUAN KENAIKAN LIMIT',
+                jabatan: $jabatan,
+            ),
+            roles: $mandiriBendahara ? 'ketua_koperasi' : 'bendahara',
+            kecualiUserId: $anggota->user_id,
         );
 
         return $pengajuan;
@@ -135,9 +151,7 @@ class PengajuanLimitService
             WaService::keAnggota(
                 $pengajuan->anggota,
                 'limit_disetujui',
-                WaPesan::susun($pengajuan->anggota->nama, $pengajuan->anggota->no_karyawan,
-                    'Selamat! Pengajuan kenaikan limit pinjaman Anda telah *DISETUJUI* sebesar '.WaPesan::rupiah($nominal).".\n\n"
-                    .'Anda kini dapat mengajukan pinjaman hingga batas limit yang berlaku. Terima kasih.')
+                $this->pesanDisetujui($pengajuan, $nominal)
             );
 
             return;
@@ -177,9 +191,7 @@ class PengajuanLimitService
         WaService::keAnggota(
             $pengajuan->anggota,
             'limit_ditolak',
-            WaPesan::susun($pengajuan->anggota->nama, $pengajuan->anggota->no_karyawan,
-                'Mohon maaf, pengajuan kenaikan limit pinjaman Anda sebesar '.WaPesan::rupiah($pengajuan->limit_diminta)
-                ." telah *DITOLAK* oleh Bendahara.\n\nCatatan: {$catatan}\n\nApabila terdapat pertanyaan lebih lanjut, silakan menghubungi pengurus Koperasi.")
+            $this->pesanDitolak($pengajuan, $catatan)
         );
     }
 
@@ -214,13 +226,7 @@ class PengajuanLimitService
         WaService::keAnggota(
             $pengajuan->anggota,
             'limit_disetujui',
-            WaPesan::susun($pengajuan->anggota->nama, $pengajuan->anggota->no_karyawan,
-                "Selamat! Pengajuan kenaikan limit pinjaman Anda telah *DISETUJUI* oleh Ketua.\n\n"
-                .'- Limit sebelumnya: '.WaPesan::rupiah($pengajuan->limit_saat_ini)."\n"
-                .'- Diminta: '.WaPesan::rupiah($pengajuan->limit_diminta)."\n"
-                .'- Disetujui Bendahara: '.WaPesan::rupiah($pengajuan->limit_disetujui_bendahara)."\n"
-                .'- Limit berlaku saat ini: '.WaPesan::rupiah($nominal)."\n\n"
-                .'Anda kini dapat mengajukan pinjaman hingga batas limit yang berlaku. Terima kasih atas kepercayaan Anda.')
+            $this->pesanDisetujui($pengajuan, $nominal)
         );
     }
 
@@ -244,12 +250,42 @@ class PengajuanLimitService
         WaService::keAnggota(
             $pengajuan->anggota,
             'limit_ditolak',
-            WaPesan::susun($pengajuan->anggota->nama, $pengajuan->anggota->no_karyawan,
-                'Mohon maaf, pengajuan kenaikan limit pinjaman Anda dari '
-                .WaPesan::rupiah($pengajuan->limit_saat_ini).' (diminta: '.WaPesan::rupiah($pengajuan->limit_diminta)
-                .', bendahara: '.WaPesan::rupiah($pengajuan->limit_disetujui_bendahara)
-                ." telah *DITOLAK* oleh Ketua.\n\nCatatan: {$catatan}"
-                ."\n\nApabila terdapat pertanyaan lebih lanjut, silakan menghubungi pengurus atau Bendahara Koperasi.")
+            $this->pesanDitolak($pengajuan, $catatan)
+        );
+    }
+
+    private function pesanDisetujui(PengajuanLimit $pengajuan, float $nominal): string
+    {
+        $isi = "Pengajuan kenaikan limit pinjaman Bapak/Ibu telah *DISETUJUI* oleh Pengurus Koperasi dengan rincian berikut:\n\n"
+            .WaPesan::rincian([
+                'Limit Sebelumnya' => WaPesan::rupiah($pengajuan->limit_saat_ini),
+                'Limit Berlaku Saat Ini' => '*'.WaPesan::rupiah($nominal).'*',
+            ])
+            ."\n\nLimit baru telah aktif dan dapat digunakan untuk pengajuan pinjaman berikutnya.";
+
+        return WaPesan::susun(
+            $pengajuan->anggota->nama,
+            $pengajuan->anggota->no_karyawan,
+            $isi,
+            perihal: 'PERSETUJUAN KENAIKAN LIMIT PINJAMAN',
+        );
+    }
+
+    private function pesanDitolak(PengajuanLimit $pengajuan, string $catatan): string
+    {
+        $isi = "Pengajuan kenaikan limit pinjaman Bapak/Ibu *TIDAK DISETUJUI* oleh Pengurus Koperasi.\n\n"
+            .WaPesan::rincian([
+                'Limit Saat Ini' => WaPesan::rupiah($pengajuan->limit_saat_ini),
+                'Limit Diajukan' => WaPesan::rupiah($pengajuan->limit_diminta),
+                'Catatan' => $catatan ?: null,
+            ])
+            ."\n\nUntuk informasi lebih lanjut, silakan menghubungi Pengurus Koperasi.";
+
+        return WaPesan::susun(
+            $pengajuan->anggota->nama,
+            $pengajuan->anggota->no_karyawan,
+            $isi,
+            perihal: 'HASIL PENGAJUAN KENAIKAN LIMIT PINJAMAN',
         );
     }
 

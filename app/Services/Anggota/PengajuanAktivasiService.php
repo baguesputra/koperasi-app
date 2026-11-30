@@ -62,19 +62,33 @@ class PengajuanAktivasiService
         WaService::keAnggota(
             $anggota,
             'aktivasi_diajukan',
-            WaPesan::susun($anggota->nama, $anggota->no_karyawan,
-                'Pengajuan aktivasi keanggotaan Bapak/Ibu telah kami terima pada '.now()->translatedFormat('d F Y').".\n\n"
-                .'Status saat ini: *Menunggu persetujuan Ketua Koperasi*.'
-                .' Perkembangan selanjutnya akan kami sampaikan melalui WhatsApp ini.')
+            WaPesan::susun(
+                $anggota->nama,
+                $anggota->no_karyawan,
+                'Pengajuan aktivasi keanggotaan Bapak/Ibu telah kami terima pada '.WaPesan::tanggal(now()).".\n\n"
+                ."Status : *Dalam Proses Verifikasi Pengurus Koperasi*\n\n"
+                .'Pemberitahuan hasil verifikasi akan disampaikan melalui WhatsApp ini.',
+                perihal: 'PENERIMAAN PENGAJUAN AKTIVASI KEANGGOTAAN',
+            )
         );
 
         WaService::kePengurus(
             'aktivasi_diajukan',
-            WaPesan::susun(null, null,
-                "Notifikasi Pengajuan Aktivasi Keanggotaan\n\n"
-                ."- Pemohon: {$anggota->nama} (No. Karyawan: {$anggota->no_karyawan})\n"
-                .'- Versi syarat: '.$versi."\n\n"
-                .'Mohon lakukan peninjauan melalui sistem koperasi.')
+            fn (User $user, string $jabatan) => WaPesan::susun(
+                $user->anggota->nama,
+                null,
+                "Terdapat pengajuan aktivasi keanggotaan baru dengan rincian berikut:\n\n"
+                .WaPesan::rincian([
+                    'Pemohon' => $anggota->nama,
+                    'No. Karyawan' => $anggota->no_karyawan,
+                    'Tanggal Pengajuan' => WaPesan::tanggal(now()),
+                ])
+                ."\n\nMohon melakukan peninjauan melalui Sistem Informasi Koperasi Karyawan.",
+                perihal: 'VERIFIKASI PENGAJUAN AKTIVASI KEANGGOTAAN',
+                jabatan: $jabatan,
+            ),
+            roles: 'ketua_koperasi',
+            kecualiUserId: $anggota->user_id,
         );
 
         return $pengajuan;
@@ -119,9 +133,13 @@ class PengajuanAktivasiService
         WaService::keAnggota(
             $pengajuan->anggota,
             'aktivasi_disetujui',
-            WaPesan::susun($pengajuan->anggota->nama, $pengajuan->anggota->no_karyawan,
-                "Dengan hormat,\n\nPengajuan aktivasi keanggotaan Bapak/Ibu telah *DISETUJUI* oleh Ketua Koperasi.\n\n"
-                .'Simpanan Pokok telah tercatat. Pengajuan pinjaman akan terbuka setelah genap 6 bulan keanggotaan atau setelah melunasi simpanan wajib 6 bulan di muka melalui Bendahara. Terima kasih atas kepercayaan Bapak/Ibu.')
+            WaPesan::susun(
+                $pengajuan->anggota->nama,
+                $pengajuan->anggota->no_karyawan,
+                "Pengajuan aktivasi keanggotaan Bapak/Ibu telah *DISETUJUI* oleh Pengurus Koperasi dan Simpanan Pokok telah tercatat.\n\n"
+                .'Fasilitas pengajuan pinjaman tersedia setelah genap 6 bulan masa keanggotaan atau setelah pelunasan Simpanan Wajib 6 bulan di muka melalui Pengurus Koperasi.',
+                perihal: 'PERSETUJUAN AKTIVASI KEANGGOTAAN',
+            )
         );
     }
 
@@ -144,9 +162,16 @@ class PengajuanAktivasiService
         WaService::keAnggota(
             $pengajuan->anggota,
             'aktivasi_ditolak',
-            WaPesan::susun($pengajuan->anggota->nama, $pengajuan->anggota->no_karyawan,
-                "Dengan hormat,\n\nMohon maaf, pengajuan aktivasi keanggotaan Bapak/Ibu belum dapat disetujui oleh Ketua Koperasi.\n\nCatatan: {$catatan}\n\n"
-                .'Bapak/Ibu dapat memperbaiki data dan mengajukan ulang melalui portal. Apabila memerlukan informasi lebih lanjut, silakan menghubungi pengurus Koperasi.')
+            WaPesan::susun(
+                $pengajuan->anggota->nama,
+                $pengajuan->anggota->no_karyawan,
+                "Pengajuan aktivasi keanggotaan Bapak/Ibu *TIDAK DISETUJUI* oleh Pengurus Koperasi.\n\n"
+                .WaPesan::rincian([
+                    'Catatan' => $catatan,
+                ])
+                ."\n\nBapak/Ibu dapat memperbarui data dan mengajukan ulang melalui Portal Anggota, atau menghubungi Pengurus Koperasi untuk informasi lebih lanjut.",
+                perihal: 'HASIL PENGAJUAN AKTIVASI KEANGGOTAAN',
+            )
         );
     }
 
