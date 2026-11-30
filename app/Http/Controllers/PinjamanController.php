@@ -677,7 +677,11 @@ class PinjamanController extends Controller
             'Pengawas hanya dapat mencetak bukti pinjaman miliknya sendiri.'
         );
 
-        abort_unless($pinjaman->status === 'aktif', 403, 'Bukti peminjaman hanya tersedia untuk pinjaman dengan status Aktif.');
+        abort_unless(
+            in_array($pinjaman->status, ['aktif', 'lunas'], true),
+            403,
+            'Bukti peminjaman hanya tersedia untuk pinjaman dengan status Aktif atau Lunas.'
+        );
 
         if ($request->query('download')) {
             $pdf = Pdf::loadView('pinjaman.cetak_bukti', $pinjaman->dataBukti());

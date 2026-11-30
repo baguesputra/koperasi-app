@@ -6,6 +6,7 @@ use App\Exports\ArrayExport;
 use App\Exports\NeracaExport;
 use App\Laporan\LaporanRegistry;
 use App\Models\Anggota;
+use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 use Maatwebsite\Excel\Facades\Excel;
+use Spatie\Permission\Models\Role;
 
 class LaporanController extends Controller
 {
@@ -56,11 +58,20 @@ class LaporanController extends Controller
 
         $view = isset($hasil['skontro']) ? 'laporan.neraca' : 'laporan.generik';
         $orientasi = (isset($hasil['skontro']) || count($hasil['kolom']) > 6) ? 'landscape' : 'portrait';
+        $bendaharaNama = Role::where('name', 'bendahara')->where('guard_name', 'web')->exists()
+            ? User::role('bendahara')->value('name')
+            : null;
+        $ketuaNama = Role::where('name', 'ketua_koperasi')->where('guard_name', 'web')->exists()
+            ? User::role('ketua_koperasi')->value('name')
+            : null;
 
         return Pdf::loadView($view, [
             'judul' => $def['judul'],
             'periodeLabel' => $periodeLabel,
             'hasil' => $hasil,
+            'kota_ttd' => config('koperasi.kota_ttd', 'Banjarmasin'),
+            'bendaharaNama' => $bendaharaNama,
+            'ketuaNama' => $ketuaNama,
         ])
             ->setPaper('a4', $orientasi)
             ->download($this->namaFile($def['judul'], $periodeLabel).'.pdf');

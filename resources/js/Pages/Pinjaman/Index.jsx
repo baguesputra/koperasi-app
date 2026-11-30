@@ -438,7 +438,7 @@ export default function Index({
                                                 </div>
                                             </td>
                                             <td className="px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                                                {p.status === 'aktif' && bisaCetakBaris(p) ? (
+                                                {['aktif', 'lunas'].includes(p.status) && bisaCetakBaris(p) ? (
                                                     <button
                                                         onClick={(e) => bukaCetak(e, p)}
                                                         aria-label={`Cetak bukti pinjaman ${p.nama}`}

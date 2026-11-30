@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
 
 class Anggota extends Model
 {
@@ -380,10 +381,33 @@ class Anggota extends Model
 
     public function dataSlipResign(): array
     {
+        $this->loadMissing([
+            'jabatanMaster',
+            'departemen',
+            'divisiMaster',
+            'dicairkanResignOleh:id,name',
+        ]);
+
         $settlement = $this->resigned_settlement_json ?? [];
         $bankTujuan = $this->resign_snapshot_bank ?? ($settlement['rekening_tujuan']['nama_bank'] ?? null);
         $noRekTujuan = $this->resign_snapshot_no_rekening ?? ($settlement['rekening_tujuan']['no_rekening'] ?? null);
         $atasNamaTujuan = $this->resign_snapshot_atas_nama ?? ($settlement['rekening_tujuan']['atas_nama'] ?? null);
+
+        $jabatanMaster = $this->getRelationValue('jabatanMaster');
+        $departemenRel = $this->getRelationValue('departemen');
+        $divisiRel = $this->getRelationValue('divisiMaster');
+        $jabatanRaw = (string) ($this->jabatan ?? '');
+        $jabatanTampil = $jabatanMaster?->nama ?? match (strtolower($jabatanRaw)) {
+            'hod' => 'Head of Department (HOD)',
+            'staff' => 'Staff',
+            '' => '-',
+            default => ucwords($jabatanRaw),
+        };
+
+        $bendaharaFallback = Role::where('name', 'bendahara')->where('guard_name', 'web')->exists()
+            ? User::role('bendahara')->value('name')
+            : null;
+        $dicairkanOlehNama = $this->dicairkanResignOleh?->name ?? ($settlement['dicairkan_oleh'] ?? null);
 
         return [
             'anggota' => [
@@ -392,18 +416,25 @@ class Anggota extends Model
                 'nama' => $this->nama,
                 'cabang' => $this->cabang,
                 'unit_bisnis' => $this->unit_bisnis,
-                'jabatan' => $this->jabatan,
-                'tanggal_jadi_anggota' => $this->tanggal_jadi_anggota?->translatedFormat('d F Y'),
-                'tanggal_resign' => $this->tanggal_resign?->translatedFormat('d F Y'),
+                'departemen' => $departemenRel?->nama ?? $this->department,
+                'divisi' => $divisiRel?->nama ?? $this->divisi,
+                'jabatan' => $jabatanTampil,
+                'status' => $this->status,
+                'tanggal_jadi_anggota' => $this->tanggal_jadi_anggota?->copy()->locale('id')->translatedFormat('d F Y'),
+                'tanggal_resign' => $this->tanggal_resign?->copy()->locale('id')->translatedFormat('d F Y'),
                 'alasan_resign' => $this->alasan_resign,
             ],
             'settlement' => [
+                'mode' => $settlement['mode'] ?? ($this->status === 'resign_menunggu' ? 'menunggu_pelunasan_akhir' : 'selesai'),
                 'simpanan_pokok_total' => (float) ($settlement['simpanan_pokok_total'] ?? 0),
                 'simpanan_wajib_total' => (float) ($settlement['simpanan_wajib_total'] ?? 0),
                 'dana_sosial_hangus' => (float) ($settlement['dana_sosial_hangus'] ?? 0),
                 'tagihan_pelunasan' => (float) ($settlement['tagihan_pelunasan'] ?? 0),
+                'terpakai_pelunasan' => (float) ($settlement['terpakai_pelunasan'] ?? (($settlement['alokasi_dari_pokok'] ?? 0) + ($settlement['alokasi_dari_wajib'] ?? 0))),
                 'alokasi_dari_pokok' => (float) ($settlement['alokasi_dari_pokok'] ?? 0),
                 'alokasi_dari_wajib' => (float) ($settlement['alokasi_dari_wajib'] ?? 0),
+                'shortfall' => (float) ($settlement['shortfall'] ?? 0),
+                'cicilan_akhir_jatuh_tempo' => $settlement['cicilan_akhir_jatuh_tempo'] ?? null,
                 'kembali_pokok' => (float) ($settlement['kembali_pokok'] ?? 0),
                 'kembali_wajib' => (float) ($settlement['kembali_wajib'] ?? 0),
                 'tabungan_no_rekening' => $settlement['tabungan_no_rekening'] ?? null,
@@ -421,7 +452,8 @@ class Anggota extends Model
                 ] : null,
                 'status_pencairan' => $this->status_pencairan_resign ?? ($settlement['status_pencairan'] ?? null),
                 'tanggal_pencairan' => $this->tanggal_pencairan_resign?->format('Y-m-d') ?? ($settlement['tanggal_pencairan'] ?? null),
-                'dicairkan_oleh' => $this->dicairkanResignOleh?->name ?? ($settlement['dicairkan_oleh'] ?? null),
+                'dicairkan_oleh' => $dicairkanOlehNama,
+                'nama_bendahara' => $dicairkanOlehNama ?: ($bendaharaFallback ?: 'Bendahara Koperasi'),
             ],
             'doc_no' => $settlement['doc_no'] ?? null,
             'kota_ttd' => config('koperasi.kota_ttd', 'Banjarmasin'),

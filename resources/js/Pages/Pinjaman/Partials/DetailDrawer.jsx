@@ -396,12 +396,13 @@ export default function DetailDrawer({
         { id: 'riwayat', label: 'Riwayat Persetujuan' },
     ].filter(Boolean);
 
-    const hasDokumenAksi = Boolean(pinjaman.bukti_pencairan_url || (bisaCetakBukti && isBerjalan));
+    const bisaCetakDokumen = bisaCetakBukti && (isBerjalan || isLunas);
+    const hasDokumenAksi = Boolean(pinjaman.bukti_pencairan_url || bisaCetakDokumen);
     const ukuranTombol = inDrawer ? 'drawer' : 'sm';
 
     const aksiUtama = (
         <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {bisaCetakBukti && isBerjalan && (
+            {bisaCetakDokumen && (
                 <Button type="button" variant="neutral" size={ukuranTombol} onClick={bukaCetak}>
                     <Printer size={15} aria-hidden="true" />
                     Cetak Bukti
@@ -975,7 +976,7 @@ export default function DetailDrawer({
                                                 <ExternalLink size={12} aria-hidden="true" />
                                             </a>
                                         )}
-                                        {bisaCetakBukti && isBerjalan && (
+                                        {bisaCetakDokumen && (
                                             <Button type="button" variant="neutral" size="sm" onClick={bukaCetak}>
                                                 <Printer size={14} aria-hidden="true" />
                                                 Cetak Bukti Pinjaman
@@ -1114,7 +1115,7 @@ export default function DetailDrawer({
 
     return (
         <div className="space-y-5">
-            {(pinjaman.aksi_persetujuan || pinjaman.bisa_ajukan_penghapusan || (bisaCetakBukti && isBerjalan)) && (
+            {(pinjaman.aksi_persetujuan || pinjaman.bisa_ajukan_penghapusan || bisaCetakDokumen) && (
                 <div className="flex justify-end">{aksiUtama}</div>
             )}
             {kontenUtama}

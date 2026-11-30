@@ -1,8 +1,12 @@
-{{-- Template PDF khusus Neraca Skontro 2 sisi bersebelahan (dompdf landscape) --}}
+{{-- Template PDF formal monokrom Laporan Neraca Skontro 2 sisi bersebelahan (dompdf landscape) --}}
 @php
     $rupiah = fn ($n) => is_numeric($n) ? 'Rp '.number_format((float) $n, 0, ',', '.') : $n;
     $kopNama = config('koperasi.nama', 'KOPERASI KARYAWAN');
-    $tglCetak = \Carbon\Carbon::now()->locale('id')->translatedFormat('d F Y H:i');
+    $kotaTtd = $kota_ttd ?? config('koperasi.kota_ttd', 'Banjarmasin');
+    $tglCetak = \Carbon\Carbon::now()->timezone('Asia/Makassar')->locale('id')->translatedFormat('d F Y, H:i').' WITA';
+    $tglTtd = \Carbon\Carbon::now()->timezone('Asia/Makassar')->locale('id')->translatedFormat('d F Y');
+    $bendahara = $bendaharaNama ?? 'Bendahara Koperasi';
+    $ketua = $ketuaNama ?? 'Ketua Koperasi';
 
     $skontro = $hasil['skontro'];
     $ratakanSisi = function (array $sisi): array {
@@ -36,77 +40,81 @@
     $selisih = (float) ($skontro['selisih'] ?? 0);
 @endphp
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
     <meta charset="UTF-8">
     <title>{{ $judul }} - {{ $periodeLabel }}</title>
+    @include('partials.pdf_styles', ['landscape' => true])
     <style>
-        @page {
-            margin: 1.8cm 1.8cm;
-            @bottom-center {
-                content: "Halaman " counter(page) " dari " counter(pages);
-                font-size: 8pt;
-                color: #4b5563;
-                font-family: 'Times New Roman', Times, serif;
-            }
+        table.skontro {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 8pt;
+            table-layout: fixed;
         }
-        body {
-            font-family: 'Times New Roman', Times, serif;
-            margin: 0;
-            padding: 0;
-            background: white;
-            color: #000;
-            font-size: 10pt;
-            line-height: 1.5;
+        table.skontro thead {
+            display: table-header-group;
         }
-        .kop-row { display: table; width: 100%; }
-        .kop-logo { display: table-cell; vertical-align: middle; width: 80px; padding-right: 16px; }
-        .kop-logo img, .kop-logo .logo-fallback { width: 72px; height: 72px; }
-        .kop-logo .logo-fallback { background: #000; color: #fff; text-align: center; font-weight: bold; font-size: 13pt; line-height: 72px; }
-        .kop-text { display: table-cell; vertical-align: middle; text-align: center; }
-        .kop-nama { font-size: 17pt; font-weight: 700; margin: 0; letter-spacing: 1px; text-transform: uppercase; }
-        .kop-unit { font-size: 12pt; font-weight: 700; margin: 2px 0; letter-spacing: 0.6px; text-transform: uppercase; }
-        .kop-alamat { font-size: 9pt; color: #333; margin: 0; }
-        .kop-garis { border-top: 2px solid #000; margin: 10px 0 14px 0; }
-        .kop-judul { text-align: center; margin-bottom: 14px; }
-        .dok-title { font-size: 14pt; font-weight: 700; margin: 0 0 3px 0; text-transform: uppercase; letter-spacing: 1.6px; text-decoration: underline; }
-        .dok-number { font-size: 10pt; margin: 0; font-style: italic; }
-
-        table.skontro { width: 100%; border-collapse: collapse; font-size: 9.5pt; table-layout: fixed; }
-        table.skontro th, table.skontro td { border: 1px solid #000; padding: 5px 8px; }
-        table.skontro th { text-transform: uppercase; font-size: 9pt; letter-spacing: 0.5px; background: #f0f0f0; }
-        table.skontro th.text-right, table.skontro td.text-right { text-align: right; }
-        table.skontro td.section { background: #e5e7eb; font-weight: 700; text-transform: uppercase; font-size: 8.5pt; letter-spacing: 0.4px; }
-        table.skontro td.subtotal { background: #f3f4f6; font-weight: 700; }
-        table.skontro td.empty { color: transparent; }
+        table.skontro th,
+        table.skontro td {
+            border: 0.75px solid #999999;
+            padding: 3.8px 6px;
+        }
+        table.skontro th {
+            text-transform: uppercase;
+            font-size: 7.5pt;
+            letter-spacing: 0.4px;
+            background: #F0F0F0;
+            color: #000000;
+            border-top: 1px solid #000000;
+            border-bottom: 1.25px solid #000000;
+            text-align: left;
+        }
+        table.skontro td.section {
+            background: #EAEAEA;
+            font-weight: 700;
+            text-transform: uppercase;
+            font-size: 7.4pt;
+            letter-spacing: 0.4px;
+            border-top: 1px solid #555555;
+            border-bottom: 1px solid #555555;
+        }
+        table.skontro td.subtotal {
+            background: #F4F4F4;
+            font-weight: 700;
+        }
+        table.skontro td.empty {
+            color: transparent;
+        }
         table.skontro th.skontro-spacer,
-        table.skontro td.skontro-spacer { border: none !important; background: transparent !important; padding: 0 !important; }
+        table.skontro td.skontro-spacer {
+            border: none !important;
+            background: transparent !important;
+            padding: 0 !important;
+        }
         table.skontro tfoot td:not(.skontro-spacer) {
             font-weight: 700;
-            background: #e5e7eb;
-            border-top: 2px solid #000;
-            border-bottom: 3px double #000;
+            background: #EFEFEF;
+            border-top: 1.25px solid #000000;
+            border-bottom: 3px double #000000;
         }
-
-        .status-box {
-            margin-top: 12px;
-            border: 1px solid #000;
-            padding: 7px 10px;
-            font-size: 9.5pt;
-        }
-        .status-box table { width: 100%; border-collapse: collapse; }
-        .status-box td { border: none; padding: 0; }
-        .status-right { text-align: right; font-weight: 700; }
-        .notes { border-top: 1px solid #d1d5db; padding-top: 8px; font-size: 9pt; color: #374151; font-style: italic; line-height: 1.5; margin-top: 10px; }
-        .footer-note { text-align: center; margin-top: 16px; padding-top: 8px; border-top: 1px solid #000; font-size: 8.5pt; font-style: italic; }
     </style>
 </head>
 <body>
+    <div class="pdf-footer">
+        <table>
+            <tr>
+                <td>{{ $kopNama }} &bull; {{ $judul }} (Per {{ $periodeLabel }}) &bull; Dicetak {{ $tglCetak }}</td>
+                <td class="pdf-footer-right">Halaman <span class="page-num"></span></td>
+            </tr>
+        </table>
+    </div>
+
     @include('partials.kop')
 
-    <div class="kop-judul">
-        <p class="dok-title">{{ $judul }}</p>
-        <p class="dok-number">Per Tanggal: {{ $periodeLabel }}</p>
+    <div class="doc-header">
+        <p class="doc-title">{{ $judul }}</p>
+        <p class="doc-meta">Posisi Keuangan Per Tanggal: <strong>{{ $periodeLabel }}</strong></p>
     </div>
 
     <table class="skontro">
@@ -120,14 +128,14 @@
         <thead>
             <tr>
                 <th>{{ $skontro['kiri']['judul'] }}</th>
-                <th class="text-right">Nilai</th>
+                <th class="text-right">Nilai (Rp)</th>
                 <th class="skontro-spacer">&nbsp;</th>
                 <th>{{ $skontro['kanan']['judul'] }}</th>
-                <th class="text-right">Nilai</th>
+                <th class="text-right">Nilai (Rp)</th>
             </tr>
         </thead>
         <tbody>
-            @for ($i = 0; $i < $maxRows; $i++)
+            @for($i = 0; $i < $maxRows; $i++)
                 @php
                     $l = $kiriRows[$i];
                     $r = $kananRows[$i];
@@ -147,20 +155,20 @@
                     [$rCls, $rLbl, $rVal] = $renderSisi($r);
                 @endphp
                 <tr>
-                    @if ($l['type'] === 'section')
+                    @if($l['type'] === 'section')
                         <td colspan="2" class="section">{{ $lLbl }}</td>
                     @else
                         <td class="{{ $lCls }}">{{ $lLbl }}</td>
-                        <td class="text-right {{ $lCls }}">{{ $lVal }}</td>
+                        <td class="text-right num {{ $lCls }}">{{ $lVal }}</td>
                     @endif
 
                     <td class="skontro-spacer">&nbsp;</td>
 
-                    @if ($r['type'] === 'section')
+                    @if($r['type'] === 'section')
                         <td colspan="2" class="section">{{ $rLbl }}</td>
                     @else
                         <td class="{{ $rCls }}">{{ $rLbl }}</td>
-                        <td class="text-right {{ $rCls }}">{{ $rVal }}</td>
+                        <td class="text-right num {{ $rCls }}">{{ $rVal }}</td>
                     @endif
                 </tr>
             @endfor
@@ -168,35 +176,56 @@
         <tfoot>
             <tr>
                 <td>{{ $skontro['kiri']['total']['label'] }}</td>
-                <td class="text-right">{{ $rupiah($skontro['kiri']['total']['nilai']) }}</td>
+                <td class="text-right num">{{ $rupiah($skontro['kiri']['total']['nilai']) }}</td>
                 <td class="skontro-spacer">&nbsp;</td>
                 <td>{{ $skontro['kanan']['total']['label'] }}</td>
-                <td class="text-right">{{ $rupiah($skontro['kanan']['total']['nilai']) }}</td>
+                <td class="text-right num">{{ $rupiah($skontro['kanan']['total']['nilai']) }}</td>
             </tr>
         </tfoot>
     </table>
 
-    <div class="status-box">
-        <table>
+    <div class="section keep-together" style="margin-top: 9px;">
+        <div class="info-box" style="padding: 6px 9px;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 8.2pt;">
+                <tr>
+                    <td style="border: none; padding: 0;">
+                        Total Aktiva: <strong>{{ $rupiah($skontro['kiri']['total']['nilai']) }}</strong>
+                        &nbsp;&bull;&nbsp;
+                        Total Kewajiban &amp; Modal: <strong>{{ $rupiah($skontro['kanan']['total']['nilai']) }}</strong>
+                    </td>
+                    <td style="border: none; padding: 0; text-align: right; font-weight: 700;">
+                        Selisih: {{ $rupiah($selisih) }} &mdash; {{ $seimbang ? 'SEIMBANG' : 'TIDAK SEIMBANG' }}
+                    </td>
+                </tr>
+            </table>
+        </div>
+    </div>
+
+    @if(! empty($hasil['catatan']))
+        <div class="section keep-together" style="margin-top: 7px;">
+            <div class="notice-box">{{ $hasil['catatan'] }}</div>
+        </div>
+    @endif
+
+    <div class="sig-block" style="margin-top: 12px;">
+        <table class="sig-table">
             <tr>
-                <td>
-                    Total Aktiva: <strong>{{ $rupiah($skontro['kiri']['total']['nilai']) }}</strong>
-                    &nbsp;&bull;&nbsp;
-                    Total Kewajiban &amp; Modal: <strong>{{ $rupiah($skontro['kanan']['total']['nilai']) }}</strong>
+                <td class="sig-cell" style="width: 50%;">
+                    <div class="sig-place">{{ $kotaTtd }}, {{ $tglTtd }}</div>
+                    <div class="sig-role-top">Dibuat / Diperiksa oleh</div>
+                    <div class="sig-space" style="height: 44px;"></div>
+                    <span class="sig-name">{{ $bendahara }}</span>
+                    <span class="sig-sub">Bendahara Koperasi</span>
                 </td>
-                <td class="status-right">
-                    Selisih: {{ $rupiah($selisih) }} — {{ $seimbang ? 'SEIMBANG' : 'TIDAK SEIMBANG' }}
+                <td class="sig-cell" style="width: 50%;">
+                    <div class="sig-place">{{ $kotaTtd }}, {{ $tglTtd }}</div>
+                    <div class="sig-role-top">Diketahui / Disetujui oleh</div>
+                    <div class="sig-space" style="height: 44px;"></div>
+                    <span class="sig-name">{{ $ketua }}</span>
+                    <span class="sig-sub">Ketua Koperasi</span>
                 </td>
             </tr>
         </table>
-    </div>
-
-    @if (! empty($hasil['catatan']))
-        <div class="notes">{{ $hasil['catatan'] }}</div>
-    @endif
-
-    <div class="footer-note">
-        Dokumen ini diterbitkan oleh sistem {{ $kopNama }} pada {{ $tglCetak }}
     </div>
 </body>
 </html>

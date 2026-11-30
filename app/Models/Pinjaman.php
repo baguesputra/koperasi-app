@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\URL;
+use Spatie\Permission\Models\Role;
 
 class Pinjaman extends Model
 {
@@ -402,30 +403,57 @@ class Pinjaman extends Model
 
     public function dataBukti(): array
     {
-        $this->loadMissing(['anggota', 'angsuran', 'pengaju']);
+        $this->loadMissing([
+            'anggota.jabatanMaster',
+            'anggota.departemen',
+            'anggota.divisiMaster',
+            'angsuran',
+            'pengaju',
+            'pengajuanPercepatan.angsuranBaru',
+            'dicairkanOleh:id,name',
+        ]);
 
-        // Pakai relasi yang sudah di-load (ganti query ulang angsuran)
-        $angsuranList = $this->getRelationValue('angsuran')->sortBy('cicilan_ke')->values()
+        // Gunakan jadwal aktif agar angsuran berstatus 'digantikan' pasca perubahan tenor tidak tercetak ganda.
+        $angsuranList = $this->jadwalAktif()
             ->map(fn ($a) => [
                 'cicilan_ke' => $a->cicilan_ke,
-                'tanggal_jatuh_tempo' => $a->tanggal_jatuh_tempo?->format('d M Y'),
+                'tanggal_jatuh_tempo' => $a->tanggal_jatuh_tempo?->copy()->locale('id')->translatedFormat('d M Y'),
                 'nominal_pokok' => (float) $a->nominal_pokok,
                 'nominal_bunga' => (float) $a->nominal_bunga,
                 'total_bayar' => (float) $a->total_bayar,
                 'status' => $a->status,
-            ]);
+            ])
+            ->values();
+
+        $ketuaNama = Role::where('name', 'ketua_koperasi')->where('guard_name', 'web')->exists()
+            ? User::role('ketua_koperasi')->value('name')
+            : null;
+
+        $jabatanMaster = $this->anggota->getRelationValue('jabatanMaster');
+        $departemenRel = $this->anggota->getRelationValue('departemen');
+        $divisiRel = $this->anggota->getRelationValue('divisiMaster');
+        $jabatanRaw = (string) ($this->anggota->jabatan ?? '');
+        $jabatanTampil = $jabatanMaster?->nama ?? match (strtolower($jabatanRaw)) {
+            'hod' => 'Head of Department (HOD)',
+            'staff' => 'Staff',
+            '' => '-',
+            default => ucwords($jabatanRaw),
+        };
 
         return [
             'pinjaman' => [
                 'id' => $this->id,
                 'nomor_dokumen' => $this->nomor_dokumen,
+                'status' => $this->status,
                 'nominal' => (float) $this->nominal,
                 'terbilang' => TerbilangHelper::angkaKeTerbilang($this->nominal),
                 'tenor_bulan' => $this->tenor_bulan,
                 'persentase_bunga' => (float) $this->persentase_bunga,
                 'keperluan' => $this->keperluan,
-                'tanggal_pengajuan' => $this->tanggal_pengajuan?->translatedFormat('d F Y'),
-                'tanggal_cair' => $this->tanggal_pencairan?->translatedFormat('d F Y'),
+                'tanggal_pengajuan' => $this->tanggal_pengajuan?->copy()->locale('id')->translatedFormat('d F Y'),
+                'tanggal_cair' => $this->tanggal_pencairan?->copy()->locale('id')->translatedFormat('d F Y'),
+                'disetujui_oleh_ketua_nama' => $ketuaNama ?: 'Ketua Koperasi',
+                'dicairkan_oleh_nama' => $this->dicairkanOleh?->name,
                 'rekening' => [
                     'bank' => $this->snapshot_bank,
                     'no_rekening' => $this->snapshot_no_rekening,
@@ -433,11 +461,14 @@ class Pinjaman extends Model
                 ],
                 'anggota' => [
                     'id' => $this->anggota->id,
+                    'no_anggota' => $this->anggota->no_anggota,
                     'no_karyawan' => $this->anggota->no_karyawan,
                     'nama' => $this->anggota->nama,
                     'cabang' => $this->anggota->cabang,
                     'unit_bisnis' => $this->anggota->unit_bisnis,
-                    'jabatan' => $this->anggota->jabatan,
+                    'departemen' => $departemenRel?->nama ?? $this->anggota->department,
+                    'divisi' => $divisiRel?->nama ?? $this->anggota->divisi,
+                    'jabatan' => $jabatanTampil,
                 ],
                 'verification_url' => $this->verificationUrl(),
             ],

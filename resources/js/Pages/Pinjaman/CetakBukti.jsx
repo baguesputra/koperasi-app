@@ -1,15 +1,9 @@
 import { Head } from '@inertiajs/react';
 import { useState } from 'react';
-import { Check, Copy, ExternalLink, Printer } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Printer } from 'lucide-react';
 
 function formatRupiah(n) {
     return 'Rp ' + Number(n ?? 0).toLocaleString('id-ID', { maximumFractionDigits: 0 });
-}
-
-function formatTanggal(iso) {
-    if (!iso) return '-';
-    const d = new Date(iso);
-    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 export default function CetakBukti({ pinjaman, angsuran, totals, kota_ttd }) {
@@ -29,190 +23,244 @@ export default function CetakBukti({ pinjaman, angsuran, totals, kota_ttd }) {
         }
     }
 
-    const docNo = pinjaman.nomor_dokumen ?? `BUKTI-PJM/${pinjaman.anggota.no_karyawan}/${pinjaman.id}`;
-    const tglCetak = formatTanggal(new Date().toISOString().slice(0, 10));
-    const tglTtd = formatTanggal(pinjaman.tanggal_cair) !== '-' ? formatTanggal(pinjaman.tanggal_cair) : tglCetak;
+    const anggota = pinjaman.anggota ?? {};
+    const rek = pinjaman.rekening ?? {};
+    const docNo = pinjaman.nomor_dokumen ?? `PJM-${pinjaman.id}`;
+    const tglCetak = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const tglTtd = pinjaman.tanggal_cair || tglCetak;
     const kota = kota_ttd ?? 'Banjarmasin';
     const ketuaNama = pinjaman.disetujui_oleh_ketua_nama ?? 'Ketua Koperasi';
     const verificationUrl = pinjaman.verification_url ?? `${window.location.origin}/verifikasi/bukti/${pinjaman.id}`;
+    const downloadUrl = route('pinjaman.cetak-bukti', { pinjaman: pinjaman.id, download: 1 });
+    const statusPinjaman = String(pinjaman.status ?? 'aktif').toLowerCase();
+    const statusLabel = statusPinjaman === 'lunas' ? 'STATUS: LUNAS' : 'STATUS: AKTIF';
 
     return (
         <>
-            <Head title={`Bukti Peminjaman - ${pinjaman.anggota.nama}`} />
+            <Head title={`Bukti Pencairan & Perjanjian Pinjaman - ${anggota.nama ?? '-'}`} />
 
             <style>{`
                 @media print {
                     body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                     .no-print { display: none !important; }
-                    .print-area { box-shadow: none !important; border: none !important; border-radius: 0 !important; padding: 0 !important; }
-                    @page { margin: 2cm 2cm; }
+                    .print-area { box-shadow: none !important; border: none !important; border-radius: 0 !important; padding: 0 !important; max-width: none !important; }
+                    @page { margin: 1.45cm 1.6cm; }
                 }
-                .tnr { font-family: 'Times New Roman', Times, serif; }
+                .doc-sans { font-family: 'Plus Jakarta Sans', 'DejaVu Sans', ui-sans-serif, system-ui, sans-serif; color: #000; }
             `}</style>
 
-            <div className="min-h-screen bg-white py-8 px-4" style={{ fontFamily: "'Times New Roman', Times, serif" }}>
-                <div className="max-w-4xl mx-auto no-print mb-4 flex justify-between items-center">
-                    <h1 className="text-lg font-semibold text-slate-700">Bukti Peminjaman</h1>
-                    <button
-                        onClick={handlePrint}
-                        className="inline-flex items-center gap-2 px-4 py-2 bg-brand-green text-white text-sm font-semibold rounded-xl hover:bg-brand-green/90"
-                    >
-                        <Printer size={16} />
-                        Cetak / Simpan PDF
-                    </button>
+            <div className="doc-sans min-h-screen bg-slate-50 py-6 sm:py-8 px-4">
+                <div className="max-w-4xl mx-auto no-print mb-4 flex flex-wrap justify-between items-center gap-3">
+                    <div>
+                        <h1 className="text-base font-bold text-slate-900">Pratinjau Dokumen Resmi Pinjaman</h1>
+                        <p className="text-xs text-slate-500">Format monokrom standar administrasi internal koperasi</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <a
+                            href={downloadUrl}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl hover:bg-slate-100 transition-colors"
+                        >
+                            <Download size={15} aria-hidden="true" />
+                            Unduh PDF Resmi
+                        </a>
+                        <button
+                            type="button"
+                            onClick={handlePrint}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-brand-navy text-white text-sm font-semibold rounded-xl hover:bg-brand-navy/90 transition-colors"
+                        >
+                            <Printer size={15} aria-hidden="true" />
+                            Cetak
+                        </button>
+                    </div>
                 </div>
 
-                <div className="print-area max-w-4xl mx-auto bg-white p-8 border border-slate-200" style={{ fontFamily: "'Times New Roman', Times, serif" }}>
-                    <div style={{ display: 'table', width: '100%' }}>
-                        <div style={{ display: 'table-row' }}>
-                            <div style={{ display: 'table-cell', verticalAlign: 'middle', width: '80px', paddingRight: '16px' }}>
-                                <img src="/images/logo-ui.png" alt="Logo" width="72" height="72" style={{ width: '72px', height: '72px' }} />
-                            </div>
-                            <div style={{ display: 'table-cell', verticalAlign: 'middle', textAlign: 'center' }}>
-                                <h1 className="tnr" style={{ fontSize: '17pt', fontWeight: 700, color: '#000', margin: 0, letterSpacing: '1px', textTransform: 'uppercase' }}>KOPERASI KARYAWAN</h1>
-                                <p className="tnr" style={{ fontSize: '12pt', fontWeight: 700, color: '#000', margin: '2px 0', letterSpacing: '0.6px', textTransform: 'uppercase' }}>KARYA MANDIRI DUTA MALL BANJARMASIN</p>
-                                <p className="tnr" style={{ fontSize: '9pt', color: '#333', margin: 0 }}>Jalan Jenderal Ahmad Yani KM 2 No. 98, Melayu</p>
-                            </div>
-                        </div>
-                    </div>
-                    <div style={{ borderTop: '3px double #000', margin: '10px 0 16px 0' }} />
-                    <div style={{ textAlign: 'center', marginBottom: '18px' }}>
-                        <p className="tnr" style={{ fontSize: '14pt', fontWeight: 700, color: '#000', margin: '0 0 4px 0', textTransform: 'uppercase', letterSpacing: '1.6px', textDecoration: 'underline' }}>Bukti Peminjaman Dana</p>
-                        <p className="tnr" style={{ fontSize: '10pt', color: '#000', margin: 0, fontStyle: 'italic' }}>Nomor: {docNo}</p>
+                <div className="print-area max-w-4xl mx-auto bg-white p-6 sm:p-10 border border-slate-300 shadow-sm text-[12.5px] leading-[1.45] text-black">
+                    {/* Kop Surat 3 Kolom Simetris */}
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                        <tbody>
+                            <tr>
+                                <td style={{ width: '68px', verticalAlign: 'middle', textAlign: 'left' }}>
+                                    <img src="/images/logo.png" alt="Logo Koperasi" width="58" height="58" style={{ width: '58px', height: '58px', objectFit: 'contain' }} />
+                                </td>
+                                <td style={{ verticalAlign: 'middle', textAlign: 'center', padding: '0 8px' }}>
+                                    <h2 style={{ fontSize: '15pt', fontWeight: 700, margin: 0, letterSpacing: '0.8px', textTransform: 'uppercase', color: '#000' }}>
+                                        KOPERASI KARYAWAN
+                                    </h2>
+                                    <p style={{ fontSize: '10.5pt', fontWeight: 700, margin: '2px 0', letterSpacing: '0.4px', textTransform: 'uppercase', color: '#111' }}>
+                                        KARYA MANDIRI DUTA MALL BANJARMASIN
+                                    </p>
+                                    <p style={{ fontSize: '8.5pt', color: '#333', margin: 0 }}>
+                                        Jalan Jenderal Ahmad Yani KM 2 No. 98, Melayu
+                                    </p>
+                                </td>
+                                <td style={{ width: '68px' }}>&nbsp;</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <div style={{ borderTop: '2.5px solid #000', borderBottom: '1px solid #000', height: '3px', margin: '8px 0 14px 0' }} />
+
+                    {/* Judul Dokumen */}
+                    <div style={{ textAlign: 'center', marginBottom: '14px' }}>
+                        <p style={{ fontSize: '12pt', fontWeight: 700, margin: '0 0 3px 0', textTransform: 'uppercase', letterSpacing: '0.7px', color: '#000' }}>
+                            Bukti Pencairan &amp; Perjanjian Pinjaman Anggota
+                        </p>
+                        <p style={{ fontSize: '9.5pt', color: '#222', margin: 0 }}>
+                            Nomor Dokumen: <strong>{docNo}</strong>
+                        </p>
+                        <span style={{ display: 'inline-block', marginTop: '6px', padding: '2px 10px', border: '1px solid #000', background: '#F4F4F4', color: '#000', fontSize: '8pt', fontWeight: 700, letterSpacing: '0.6px' }}>
+                            {statusLabel}
+                        </span>
                     </div>
 
-                    <p className="tnr" style={{ fontSize: '12pt', color: '#000', textAlign: 'justify', marginBottom: '16px' }}>
-                        Dengan hormat,<br />
-                        Berdasarkan pengajuan yang telah disetujui, bersama ini kami sampaikan bukti pencairan pinjaman dana kepada anggota di bawah ini:
+                    <p style={{ textAlign: 'justify', marginBottom: '12px', color: '#111' }}>
+                        Dengan hormat, berdasarkan permohonan fasilitas pinjaman karyawan yang telah disetujui secara berjenjang oleh Pengurus Koperasi, bersama ini diterbitkan bukti pencairan dana beserta jadwal kewajiban angsuran dengan rincian sebagai berikut:
                     </p>
 
-                    <section style={{ marginBottom: '18px' }}>
-                        <JudulBagian>I. Data Anggota &amp; Detail Pinjaman</JudulBagian>
-                        <div style={{ display: 'table', width: '100%', fontSize: '12pt', tableLayout: 'fixed' }}>
-                            <InfoGridRow>
-                                <InfoLabel>No. Karyawan</InfoLabel>
-                                <InfoValue>{pinjaman.anggota.no_karyawan}</InfoValue>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Nama Lengkap</InfoLabel>
-                                <InfoValue>{pinjaman.anggota.nama}</InfoValue>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Cabang / Unit Bisnis</InfoLabel>
-                                <InfoValueNormal>{pinjaman.anggota.cabang} / {pinjaman.anggota.unit_bisnis}</InfoValueNormal>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Jabatan</InfoLabel>
-                                <InfoValueNormal>{pinjaman.anggota.jabatan}</InfoValueNormal>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Nominal Pinjaman</InfoLabel>
-                                <InfoValue>{formatRupiah(pinjaman.nominal)}</InfoValue>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Jangka Waktu</InfoLabel>
-                                <InfoValueNormal>{pinjaman.tenor_bulan} Bulan</InfoValueNormal>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Suku Bunga</InfoLabel>
-                                <InfoValueNormal>{pinjaman.persentase_bunga}% per Bulan (Menurun)</InfoValueNormal>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Tanggal Pengajuan</InfoLabel>
-                                <InfoValueNormal>{formatTanggal(pinjaman.tanggal_pengajuan)}</InfoValueNormal>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Tanggal Pencairan</InfoLabel>
-                                <InfoValueNormal>{formatTanggal(pinjaman.tanggal_cair) || '-'}</InfoValueNormal>
-                            </InfoGridRow>
-                            <InfoGridRow>
-                                <InfoLabel>Keperluan</InfoLabel>
-                                <InfoValueNormal>{pinjaman.keperluan || '-'}</InfoValueNormal>
-                            </InfoGridRow>
+                    {/* Grid 2 Kolom */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-3">
+                        <div>
+                            <JudulBagian>I. Identitas Karyawan / Anggota</JudulBagian>
+                            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                <tbody>
+                                    <KvRow label="Nama Lengkap" value={anggota.nama ?? '-'} bold />
+                                    <KvRow label="No. Karyawan" value={anggota.no_karyawan ?? '-'} bold />
+                                    {anggota.no_anggota && <KvRow label="No. Anggota" value={anggota.no_anggota} />}
+                                    <KvRow label="Jabatan" value={anggota.jabatan ?? '-'} />
+                                    <KvRow label="Cabang / Unit" value={`${anggota.cabang ?? '-'} / ${anggota.unit_bisnis ?? '-'}`} />
+                                    {(anggota.departemen || anggota.divisi) && (
+                                        <KvRow label="Dept. / Divisi" value={[anggota.departemen, anggota.divisi].filter(Boolean).join(' / ') || '-'} />
+                                    )}
+                                </tbody>
+                            </table>
                         </div>
-                        <div style={{ border: '1px solid #000', background: '#fafafa', padding: '8px 12px', fontStyle: 'italic', fontSize: '11pt', marginTop: '10px' }}>
-                            Terbilang: {pinjaman.terbilang}
-                        </div>
-                    </section>
 
-                    <section style={{ marginBottom: '18px' }}>
-                        <JudulBagian>II. Rekening Tujuan Pencairan</JudulBagian>
-                        <div style={{ border: '1px solid #000', padding: '10px 14px', background: '#fafafa' }}>
-                            <p className="tnr" style={{ fontSize: '12.5pt', fontWeight: 700, color: '#000', margin: '0 0 4px 0' }}>{pinjaman.rekening.bank || '-'}</p>
-                            <p style={{ fontSize: '11pt', color: '#000', margin: '2px 0' }}><strong>No. Rekening:</strong> {pinjaman.rekening.no_rekening || '-'}</p>
-                            <p style={{ fontSize: '11pt', color: '#000', margin: '2px 0' }}><strong>Atas Nama:</strong> {pinjaman.rekening.atas_nama || '-'}</p>
+                        <div>
+                            <JudulBagian>II. Ringkasan Fasilitas Pinjaman</JudulBagian>
+                            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                <tbody>
+                                    <KvRow label="Nominal Pokok" value={formatRupiah(pinjaman.nominal)} bold />
+                                    <KvRow label="Jangka Waktu" value={`${pinjaman.tenor_bulan} Bulan`} bold />
+                                    <KvRow label="Suku Bunga" value={`${pinjaman.persentase_bunga}% per bulan (Menurun)`} />
+                                    <KvRow label="Tgl. Pengajuan" value={pinjaman.tanggal_pengajuan || '-'} />
+                                    <KvRow label="Tgl. Pencairan" value={pinjaman.tanggal_cair || '-'} bold />
+                                    <KvRow label="Keperluan" value={pinjaman.keperluan || '-'} />
+                                </tbody>
+                            </table>
                         </div>
-                    </section>
+                    </div>
 
-                    <section style={{ marginBottom: '18px' }}>
-                        <JudulBagian>III. Jadwal Angsuran</JudulBagian>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11pt' }}>
+                    <div style={{ border: '1px solid #444', background: '#F7F7F7', padding: '6px 10px', fontStyle: 'italic', marginBottom: '14px' }}>
+                        <strong>Terbilang:</strong> {pinjaman.terbilang} Rupiah
+                    </div>
+
+                    {/* Rekening Tujuan */}
+                    <div style={{ marginBottom: '14px' }}>
+                        <JudulBagian>III. Rekening Tujuan Pencairan</JudulBagian>
+                        <div style={{ border: '1px solid #666', background: '#FAFAFA', padding: '8px 12px' }}>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div>
+                                    <p style={{ fontSize: '7.5pt', textTransform: 'uppercase', letterSpacing: '0.4px', color: '#444', margin: 0 }}>Bank Tujuan</p>
+                                    <p style={{ fontWeight: 700, margin: '2px 0 0 0' }}>{rek.bank || '-'}</p>
+                                </div>
+                                <div>
+                                    <p style={{ fontSize: '7.5pt', textTransform: 'uppercase', letterSpacing: '0.4px', color: '#444', margin: 0 }}>Nomor Rekening</p>
+                                    <p style={{ fontWeight: 700, margin: '2px 0 0 0' }}>{rek.no_rekening || '-'}</p>
+                                </div>
+                                <div>
+                                    <p style={{ fontSize: '7.5pt', textTransform: 'uppercase', letterSpacing: '0.4px', color: '#444', margin: 0 }}>Atas Nama</p>
+                                    <p style={{ fontWeight: 700, margin: '2px 0 0 0' }}>{rek.atas_nama || '-'}</p>
+                                </div>
+                            </div>
+                            {pinjaman.dicairkan_oleh_nama && (
+                                <p style={{ margin: '6px 0 0 0', paddingTop: '6px', borderTop: '1px solid #CCC', fontSize: '8pt', color: '#333' }}>
+                                    Dana telah ditransfer / dicairkan oleh Bendahara Koperasi: <strong>{pinjaman.dicairkan_oleh_nama}</strong> pada tanggal {pinjaman.tanggal_cair || '-'}.
+                                </p>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Jadwal Angsuran */}
+                    <div style={{ marginBottom: '14px' }}>
+                        <JudulBagian>IV. Jadwal Pembayaran Angsuran</JudulBagian>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11.5px' }}>
                             <thead>
                                 <tr>
-                                    <Th>No</Th>
-                                    <Th>Tanggal Jatuh Tempo</Th>
-                                    <Th align="right">Pokok</Th>
+                                    <Th align="center">Ke-</Th>
+                                    <Th align="left">Tanggal Jatuh Tempo</Th>
+                                    <Th align="right">Angsuran Pokok</Th>
                                     <Th align="right">Bunga</Th>
-                                    <Th align="right">Total Bayar</Th>
+                                    <Th align="right">Total Angsuran</Th>
+                                    <Th align="center">Status</Th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {angsuran.map((a) => (
-                                    <tr key={a.cicilan_ke}>
+                                {angsuran.map((a, idx) => (
+                                    <tr key={a.cicilan_ke} style={{ background: idx % 2 === 1 ? '#FAFAFA' : '#FFF' }}>
                                         <Td center>{a.cicilan_ke}</Td>
-                                        <Td center>{a.tanggal_jatuh_tempo}</Td>
+                                        <Td>{a.tanggal_jatuh_tempo}</Td>
                                         <Td align="right">{formatRupiah(a.nominal_pokok)}</Td>
                                         <Td align="right">{formatRupiah(a.nominal_bunga)}</Td>
-                                        <Td align="right">{formatRupiah(a.total_bayar)}</Td>
+                                        <Td align="right" bold>{formatRupiah(a.total_bayar)}</Td>
+                                        <Td center>{a.status === 'lunas' ? 'Lunas' : 'Terjadwal'}</Td>
                                     </tr>
                                 ))}
                             </tbody>
                             <tfoot>
-                                <tr style={{ background: '#f0f0f0', fontWeight: 700 }}>
-                                    <Td center colSpan={2}>TOTAL</Td>
+                                <tr style={{ background: '#EFEFEF', fontWeight: 700, borderTop: '1.5px solid #000', borderBottom: '3px double #000' }}>
+                                    <Td center colSpan={2}>TOTAL KEWAJIBAN ANGSURAN</Td>
                                     <Td align="right">{formatRupiah(totals.pokok)}</Td>
                                     <Td align="right">{formatRupiah(totals.bunga)}</Td>
                                     <Td align="right">{formatRupiah(totals.angsuran)}</Td>
+                                    <Td center>{angsuran.length}x</Td>
                                 </tr>
                             </tfoot>
                         </table>
-                    </section>
+                    </div>
 
-                    <section style={{ marginBottom: '18px' }}>
-                        <div style={{ borderLeft: '3px solid #000', padding: '8px 0 8px 14px', fontSize: '10.5pt', color: '#000', lineHeight: 1.6, fontStyle: 'italic' }}>
-                            <strong>Catatan:</strong> Angsuran wajib dibayar paling lambat pada tanggal jatuh tempo setiap bulannya.
-                            Keterlambatan pembayaran mengikuti ketentuan Anggaran Dasar dan Anggaran Rumah Tangga koperasi.
-                            Dokumen ini merupakan bukti resmi pencairan pinjaman.
-                        </div>
-                    </section>
+                    <div style={{ border: '1px solid #888', borderLeft: '3px solid #000', background: '#FAFAFA', padding: '7px 10px', fontSize: '11.5px', color: '#222', marginBottom: '12px' }}>
+                        <strong>Ketentuan &amp; Pernyataan Peminjam:</strong>{' '}
+                        Angsuran dibayarkan setiap bulan paling lambat pada tanggal jatuh tempo melalui pemotongan gaji (<em>payroll</em>) atau transfer rutin sesuai ketentuan Koperasi Karyawan.
+                        Keterlambatan pembayaran maupun penyelesaian pengunduran diri sebelum pinjaman lunas tunduk pada Anggaran Dasar dan Anggaran Rumah Tangga (AD/ART) yang berlaku.
+                    </div>
 
-                    <p className="tnr" style={{ fontSize: '12pt', color: '#000', textAlign: 'justify', margin: '16px 0 8px 0' }}>
-                        Demikian bukti peminjaman ini dibuat dengan sebenarnya untuk dipergunakan sebagaimana mestinya.
+                    <p style={{ textAlign: 'justify', marginBottom: '16px', color: '#111' }}>
+                        Demikian bukti pencairan dan jadwal angsuran pinjaman ini dibuat dengan sebenarnya sebagai dokumen resmi administrasi internal antara karyawan/anggota dan Koperasi Karyawan.
                     </p>
 
-                    <div style={{ display: 'table', width: '100%', marginTop: '24px' }}>
+                    <div style={{ display: 'table', width: '100%', marginTop: '18px' }}>
                         <div style={{ display: 'table-row' }}>
                             <div style={{ display: 'table-cell', width: '50%', textAlign: 'center', verticalAlign: 'top' }}>
-                                <div className="tnr" style={{ fontSize: '10pt', color: '#000', marginBottom: '4px' }}>{kota}, {tglTtd}<br />Penerima</div>
-                                <div style={{ height: '80px' }} />
-                                <span className="tnr" style={{ fontSize: '11pt', fontWeight: 700, color: '#000', borderTop: '1.5px solid #000', paddingTop: '6px', display: 'inline-block', minWidth: '200px', textTransform: 'uppercase' }}>{pinjaman.anggota.nama}</span>
-                                <span className="tnr" style={{ fontSize: '9pt', color: '#000', marginTop: '2px', display: 'block', fontStyle: 'italic' }}>No. Karyawan: {pinjaman.anggota.no_karyawan}</span>
+                                <div style={{ fontSize: '11.5px', color: '#111' }}>{kota}, {tglTtd}</div>
+                                <div style={{ fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>Penerima / Peminjam</div>
+                                <div style={{ height: '64px' }} />
+                                <span style={{ fontSize: '11.5px', fontWeight: 700, borderTop: '1px solid #000', paddingTop: '4px', display: 'inline-block', minWidth: '170px', textTransform: 'uppercase' }}>
+                                    {anggota.nama ?? '-'}
+                                </span>
+                                <span style={{ fontSize: '10.5px', color: '#333', marginTop: '2px', display: 'block' }}>
+                                    No. Karyawan: {anggota.no_karyawan ?? '-'}
+                                </span>
                             </div>
                             <div style={{ display: 'table-cell', width: '50%', textAlign: 'center', verticalAlign: 'top' }}>
-                                <div className="tnr" style={{ fontSize: '10pt', color: '#000', marginBottom: '4px' }}>{kota}, {tglTtd}<br />Ketua Koperasi</div>
-                                <div style={{ height: '80px' }} />
-                                <span className="tnr" style={{ fontSize: '11pt', fontWeight: 700, color: '#000', borderTop: '1.5px solid #000', paddingTop: '6px', display: 'inline-block', minWidth: '200px', textTransform: 'uppercase' }}>{ketuaNama}</span>
-                                <span className="tnr" style={{ fontSize: '9pt', color: '#000', marginTop: '2px', display: 'block', fontStyle: 'italic' }}>Ketua</span>
-                                <div className="tnr" style={{ fontSize: '8pt', color: '#333', marginTop: '4px' }}>QR verifikasi tersedia di dokumen PDF unduhan</div>
+                                <div style={{ fontSize: '11.5px', color: '#111' }}>{kota}, {tglTtd}</div>
+                                <div style={{ fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>Menyetujui, Ketua Koperasi</div>
+                                <div style={{ height: '64px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10.5px', color: '#555', fontStyle: 'italic' }}>
+                                    [QR Verifikasi tercetak pada PDF resmi]
+                                </div>
+                                <span style={{ fontSize: '11.5px', fontWeight: 700, borderTop: '1px solid #000', paddingTop: '4px', display: 'inline-block', minWidth: '170px', textTransform: 'uppercase' }}>
+                                    {ketuaNama}
+                                </span>
+                                <span style={{ fontSize: '10.5px', color: '#333', marginTop: '2px', display: 'block' }}>
+                                    Ketua Koperasi
+                                </span>
                             </div>
                         </div>
                     </div>
 
-                    <div style={{ textAlign: 'center', marginTop: '20px', paddingTop: '8px', borderTop: '1px solid #000', fontSize: '9pt', color: '#000', fontStyle: 'italic' }}>
-                        Dokumen ini diterbitkan oleh sistem Koperasi Karyawan pada {tglCetak} &bull; {docNo}
+                    <div style={{ textAlign: 'center', marginTop: '18px', paddingTop: '6px', borderTop: '1px solid #666', fontSize: '10.5px', color: '#444' }}>
+                        Koperasi Karyawan &bull; Dokumen Resmi {docNo} &bull; Dicetak {tglCetak}
                     </div>
 
-                    <div className="no-print mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="no-print mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
                         <p className="text-sm font-bold text-slate-700 mb-1">Tautan verifikasi keaslian</p>
                         <p className="text-xs text-slate-500 mb-2 break-all">{verificationUrl}</p>
                         <div className="flex flex-wrap gap-2">
@@ -242,23 +290,35 @@ export default function CetakBukti({ pinjaman, angsuran, totals, kota_ttd }) {
 }
 
 function JudulBagian({ children }) {
-    return <div className="tnr" style={{ fontSize: '11.5pt', fontWeight: 700, color: '#000', textTransform: 'uppercase', letterSpacing: '1px', borderBottom: '2px solid #000', padding: '4px 0', marginBottom: '10px' }}>{children}</div>;
+    return (
+        <div style={{ fontSize: '11px', fontWeight: 700, color: '#000', textTransform: 'uppercase', letterSpacing: '0.5px', borderBottom: '1.5px solid #000', paddingBottom: '3px', marginBottom: '6px' }}>
+            {children}
+        </div>
+    );
 }
-function InfoGridRow({ children }) {
-    return <div style={{ display: 'table-row' }}>{children}</div>;
+
+function KvRow({ label, value, bold = false }) {
+    return (
+        <tr>
+            <td style={{ width: '38%', padding: '2.5px 0', color: '#333', verticalAlign: 'top' }}>{label}</td>
+            <td style={{ width: '4%', padding: '2.5px 0', color: '#333', textAlign: 'center', verticalAlign: 'top' }}>:</td>
+            <td style={{ width: '58%', padding: '2.5px 0', color: '#000', fontWeight: bold ? 700 : 400, verticalAlign: 'top' }}>{value}</td>
+        </tr>
+    );
 }
-function InfoLabel({ children }) {
-    return <span style={{ display: 'table-cell', padding: '5px 12px 5px 0', verticalAlign: 'top', width: '30%', color: '#000' }}>{children}</span>;
-}
-function InfoValue({ children }) {
-    return <span style={{ display: 'table-cell', padding: '5px 12px 5px 0', verticalAlign: 'top', width: '67%', color: '#000', fontWeight: 700 }}>{children}</span>;
-}
-function InfoValueNormal({ children }) {
-    return <span style={{ display: 'table-cell', padding: '5px 12px 5px 0', verticalAlign: 'top', width: '67%', color: '#000' }}>{children}</span>;
-}
+
 function Th({ children, align }) {
-    return <th style={{ border: '1px solid #000', background: '#f0f0f0', padding: '6px 8px', textAlign: align ?? 'center', fontSize: '9.5pt', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{children}</th>;
+    return (
+        <th style={{ border: '1px solid #999', borderTop: '1px solid #000', borderBottom: '1.5px solid #000', background: '#F0F0F0', padding: '5px 7px', textAlign: align ?? 'left', fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.35px', color: '#000' }}>
+            {children}
+        </th>
+    );
 }
-function Td({ children, align, center, colSpan }) {
-    return <td colSpan={colSpan} style={{ border: '1px solid #000', padding: '6px 8px', color: '#000', textAlign: center ? 'center' : (align ?? 'left') }}>{children}</td>;
+
+function Td({ children, align, center, colSpan, bold = false }) {
+    return (
+        <td colSpan={colSpan} style={{ border: '1px solid #999', padding: '5px 7px', color: '#000', fontWeight: bold ? 700 : 400, textAlign: center ? 'center' : (align ?? 'left'), fontVariantNumeric: 'tabular-nums' }}>
+            {children}
+        </td>
+    );
 }

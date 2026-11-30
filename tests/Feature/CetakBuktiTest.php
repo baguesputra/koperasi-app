@@ -75,4 +75,32 @@ class CetakBuktiTest extends TestCase
         $totalPokok = (float) Angsuran::where('pinjaman_id', $pinjaman->id)->sum('nominal_pokok');
         $this->assertEqualsWithDelta(1_000_000, $totalPokok, 0.001);
     }
+
+    public function test_cetak_bukti_pdf_dapat_diunduh_untuk_status_aktif_dan_lunas_tanpa_angsuran_digantikan(): void
+    {
+        $pinjaman = $this->buatPinjaman('aktif');
+
+        // Tandai 1 angsuran sebagai digantikan dan pastikan dataBukti() hanya menyertakan jadwal aktif
+        $terganti = $pinjaman->angsuran()->orderBy('cicilan_ke')->first();
+        $terganti->update(['status' => 'digantikan']);
+
+        $data = $pinjaman->fresh()->dataBukti();
+        $this->assertCount(2, $data['angsuran']);
+        $this->assertSame('Ketua Koperasi', $data['pinjaman']['disetujui_oleh_ketua_nama']);
+        $this->assertNotEmpty($data['pinjaman']['anggota']['no_anggota']);
+
+        $this->masuk('BEN-000001');
+
+        $resPdfAktif = $this->get(route('pinjaman.cetak-bukti', ['pinjaman' => $pinjaman->id, 'download' => 1]));
+        $resPdfAktif->assertOk();
+        $resPdfAktif->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF', $resPdfAktif->getContent());
+
+        // Pinjaman lunas tetap boleh diunduh arsip buktinya
+        $pinjaman->update(['status' => 'lunas']);
+        $resPdfLunas = $this->get(route('pinjaman.cetak-bukti', ['pinjaman' => $pinjaman->id, 'download' => 1]));
+        $resPdfLunas->assertOk();
+        $resPdfLunas->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF', $resPdfLunas->getContent());
+    }
 }
