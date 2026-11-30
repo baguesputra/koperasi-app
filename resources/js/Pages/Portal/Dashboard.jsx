@@ -29,6 +29,7 @@ import { formatRupiah } from '@/Utils/formatCurrency';
 import Nominal, { usePrivasiNominal } from '@/Components/ui/Nominal';
 import PwaInstallPrompt from '@/Components/ui/PwaInstallPrompt';
 import { withIdempotencyKey } from '@/Utils/idempotency';
+import ShuNotifikasiCard from './Partials/ShuNotifikasiCard';
 
 const statusPengajuanLabel = {
     diajukan: {
@@ -256,6 +257,8 @@ export default function Dashboard({
     tabungan = null,
     sukuBungaTabunganAktif = 2,
     settingSimpanan,
+    shuAnggota = null,
+    rekeningTersimpan = [],
 }) {
     const aggregateTotalNominal = (pinjamanAktifList || []).reduce(
         (sum, p) => sum + (p.nominal || 0),
@@ -734,6 +737,14 @@ export default function Dashboard({
                         </div>
                     </div>
                 </section>
+
+                <ShuNotifikasiCard
+                    shuAnggota={shuAnggota}
+                    rekeningTersimpan={rekeningTersimpan}
+                    tabungan={tabungan}
+                    userHasPin={userHasPin}
+                    nominalTampil={nominalTampil}
+                />
 
                 {/* =================================================
                     ACTION TOOLBAR

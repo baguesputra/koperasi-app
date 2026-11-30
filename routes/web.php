@@ -40,6 +40,7 @@ use App\Http\Controllers\Portal\PercepatanController as PortalPercepatanControll
 use App\Http\Controllers\Portal\PinjamanController as PortalPinjamanController;
 use App\Http\Controllers\Portal\ProfilController;
 use App\Http\Controllers\Portal\RiwayatController;
+use App\Http\Controllers\Portal\ShuController as PortalShuController;
 use App\Http\Controllers\Portal\TabunganController as PortalTabunganController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RoleController;
@@ -129,6 +130,9 @@ Route::middleware(['auth', 'permission:portal.akses'])->prefix('portal')->name('
         Route::post('/tabungan/buka', [PortalTabunganController::class, 'buka'])->name('tabungan.buka')->middleware('idempotent');
         Route::post('/tabungan/setor', [PortalTabunganController::class, 'setor'])->name('tabungan.setor')->middleware('idempotent');
         Route::post('/tabungan/tarik', [PortalTabunganController::class, 'tarik'])->name('tabungan.tarik')->middleware('idempotent');
+
+        // ------------ Penyaluran SHU Anggota ----------------
+        Route::post('/shu/{detail}/pilih', [PortalShuController::class, 'pilih'])->name('shu.pilih')->middleware('idempotent');
     });
 });
 
@@ -504,8 +508,10 @@ Route::get('/auth/sso/gagal', function () {
 
 Route::middleware(['auth', 'permission:shu.lihat|shu.kelola'])->prefix('shu')->name('shu.')->group(function () {
     Route::get('/', [ShuController::class, 'index'])->name('index');
+    Route::get('/batch/{batch}/bukti', [ShuController::class, 'buktiBatch'])->name('batch.bukti');
     Route::get('/{shu}', [ShuController::class, 'show'])->name('show');
     Route::get('/{shu}/export', [ShuController::class, 'export'])->name('export');
+    Route::get('/{shu}/export-transfer', [ShuController::class, 'exportTransfer'])->name('export-transfer');
 
     Route::middleware('permission:shu.kelola')->group(function () {
         Route::post('/', [ShuController::class, 'store'])->name('store')->middleware('idempotent');
@@ -513,6 +519,9 @@ Route::middleware(['auth', 'permission:shu.lihat|shu.kelola'])->prefix('shu')->n
         Route::post('/{shu}/hitung', [ShuController::class, 'hitung'])->name('hitung')->middleware('idempotent');
         Route::post('/{shu}/rincian-pengelola', [ShuController::class, 'rincianPengelola'])->name('rincian-pengelola');
         Route::post('/{shu}/finalisasi', [ShuController::class, 'finalisasi'])->name('finalisasi')->middleware('idempotent');
+        Route::put('/{shu}/batas-pilihan', [ShuController::class, 'updateBatasPilihan'])->name('batas-pilihan');
+        Route::post('/{shu}/terapkan-default', [ShuController::class, 'terapkanDefault'])->name('terapkan-default')->middleware('idempotent');
+        Route::post('/{shu}/cairkan-batch', [ShuController::class, 'cairkanBatch'])->name('cairkan-batch')->middleware('idempotent');
         Route::post('/{shu}/ajukan', [ShuController::class, 'ajukan'])->name('ajukan')->middleware('idempotent');
         Route::post('/{shu}/kembalikan', [ShuController::class, 'kembalikan'])->name('kembalikan')->middleware('idempotent');
         Route::post('/{shu}/bayar-semua', [ShuController::class, 'bayarSemua'])->name('bayar-semua')->middleware('idempotent');

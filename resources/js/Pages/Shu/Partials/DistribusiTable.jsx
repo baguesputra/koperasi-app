@@ -202,9 +202,25 @@ export default function DistribusiTable({ periode, detail, sums = {}, filters = 
                                     <td className={angkaLive}>{formatRupiah(bruto)}</td>
                                     <td className={`${angkaLive} font-bold`}>{formatRupiah(bersih)}</td>
                                     <td className="px-4 py-2.5">
-                                        <span className={`inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full border shadow-2xs ${d.status_bayar === 'sudah' ? 'bg-brand-green-light text-brand-green-dark border-emerald-200/80' : 'bg-slate-50 text-slate-600 border-slate-200/80'}`}>
-                                            {d.status_bayar === 'sudah' ? `Dibayar ${d.dibayar_pada ?? ''}` : 'Belum'}
-                                        </span>
+                                        {d.status_bayar === 'sudah' ? (
+                                            <span className={`inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full border shadow-2xs ${
+                                                d.metode_penyaluran === 'tabungan'
+                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                                    : 'bg-brand-green-light text-brand-green-dark border-emerald-200/80'
+                                            }`}>
+                                                {d.metode_penyaluran === 'tabungan'
+                                                    ? `Ditabungkan ${d.tanggal_penyaluran ?? ''}`
+                                                    : `Dicairkan${d.kode_batch ? ` (${d.kode_batch})` : ` ${d.dibayar_pada ?? ''}`}`}
+                                            </span>
+                                        ) : d.pilihan_anggota === 'cairkan' ? (
+                                            <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full border bg-sky-50 text-sky-700 border-sky-200/80">
+                                                Siap Dicairkan{d.pilihan_otomatis ? ' (Otomatis)' : ''}
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center text-xs font-bold px-2.5 py-0.5 rounded-full border bg-slate-50 text-slate-600 border-slate-200/80">
+                                                Belum Memilih
+                                            </span>
+                                        )}
                                     </td>
                                     {bisaBayar && (
                                         <td className="px-4 py-2.5 text-right">

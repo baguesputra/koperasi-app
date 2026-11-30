@@ -16,6 +16,8 @@ use App\Models\Pinjaman;
 use App\Models\RekeningTabungan;
 use App\Models\SettingLimitPinjaman;
 use App\Models\SettingSimpanan;
+use App\Models\ShuDetail;
+use App\Models\ShuPeriode;
 use App\Models\User;
 use App\Services\Pinjaman\FormatPinjamanService;
 use App\Services\Pinjaman\PenghapusanPinjamanService;
@@ -470,6 +472,33 @@ class PersetujuanHubService
             ? $this->kumpulkanRiwayat($permissions, $penghapusanLists['riwayatSelesai'], $saldoBank)
             : [];
 
+        $shuSiapCair = null;
+        if ($permissions->contains('shu.kelola') || $permissions->contains('pinjaman.cairkan')) {
+            $periodeFinal = ShuPeriode::where('status', 'final')->orderByDesc('tahun_buku')->first();
+            if ($periodeFinal) {
+                $shuAgg = ShuDetail::where('shu_periode_id', $periodeFinal->id)
+                    ->where('status_bayar', 'belum')
+                    ->where('shu_bersih', '>', 0)
+                    ->selectRaw("
+                        SUM(CASE WHEN pilihan_anggota = 'cairkan' THEN 1 ELSE 0 END) as jumlah_siap,
+                        COALESCE(SUM(CASE WHEN pilihan_anggota = 'cairkan' THEN shu_bersih ELSE 0 END), 0) as nominal_siap,
+                        COUNT(*) as total_belum_cair,
+                        COALESCE(SUM(shu_bersih), 0) as nominal_belum_cair
+                    ")
+                    ->first();
+                if ((int) ($shuAgg->total_belum_cair ?? 0) > 0) {
+                    $shuSiapCair = [
+                        'periode_id' => $periodeFinal->id,
+                        'tahun_buku' => (int) $periodeFinal->tahun_buku,
+                        'jumlah_siap' => (int) ($shuAgg->jumlah_siap ?? 0),
+                        'nominal_siap' => (float) ($shuAgg->nominal_siap ?? 0),
+                        'total_belum_cair' => (int) ($shuAgg->total_belum_cair ?? 0),
+                        'nominal_belum_cair' => (float) ($shuAgg->nominal_belum_cair ?? 0),
+                    ];
+                }
+            }
+        }
+
         return [
             'kasRingkas' => $kasRingkas,
             'ketentuanAktivasi' => $ketentuanAktivasi,
@@ -477,6 +506,7 @@ class PersetujuanHubService
             'peranPenghapusan' => $peranPenghapusan,
             'sedangBerjalanPenghapusan' => $penghapusanLists['sedangBerjalan']->values()->all(),
             'jumlahBerjalanPenghapusan' => $penghapusanLists['jumlahBerjalan'],
+            'shuSiapCair' => $shuSiapCair,
             'antrean' => $antrean,
             'riwayat' => $riwayat,
         ];

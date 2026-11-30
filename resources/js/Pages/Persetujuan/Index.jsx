@@ -1,7 +1,7 @@
 import AppLayout from '@/Layouts/AppLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
-    ChevronRight, HandCoins, Landmark, Plus, Search, ShieldCheck, Wallet, X,
+    ChevronRight, HandCoins, Landmark, Plus, Search, ShieldCheck, Sparkles, Wallet, X,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import Button from '@/Components/ui/Button';
@@ -126,6 +126,7 @@ export default function Index({
     const bisaAjukanPenghapusan = Boolean(inbox.bisaAjukanPenghapusan);
     const daftarMenunggak = pinjamanMenunggak ?? inbox.pinjamanMenunggak ?? [];
     const peranPenghapusan = inbox.peranPenghapusan ?? 'Pengurus';
+    const shuSiapCair = inbox.shuSiapCair ?? null;
 
     const displayView = pendingView ?? viewAktif;
     const isNavigatingView = pendingView !== null;
@@ -464,6 +465,33 @@ export default function Index({
                         },
                     ]}
                 />
+            )}
+
+            {/* Shortcut Pencairan SHU Kolektif */}
+            {displayView === 'menunggu' && shuSiapCair && (kategori === 'semua' || kategori === 'pencairan') && (
+                <div className="mb-4 rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-9 h-9 rounded-xl bg-brand-navy/8 text-brand-navy inline-flex items-center justify-center shrink-0">
+                            <Sparkles size={17} aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">
+                                Pencairan SHU Tahun Buku {shuSiapCair.tahun_buku}
+                            </p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                                <strong>{shuSiapCair.jumlah_siap}</strong> anggota siap dicairkan (
+                                <PrivacyWrapper>{formatRupiah(shuSiapCair.nominal_siap)}</PrivacyWrapper>) &bull;{' '}
+                                {shuSiapCair.total_belum_cair} total belum disalurkan
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href={route('shu.show', { shu: shuSiapCair.periode_id, tab: 'bayar' })}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-navy text-white text-xs sm:text-sm font-semibold hover:bg-brand-navy-light transition-colors shrink-0"
+                    >
+                        Kelola Pencairan Gelombang <ChevronRight size={15} aria-hidden="true" />
+                    </Link>
+                </div>
             )}
 
             {/* Unified Inbox Card */}

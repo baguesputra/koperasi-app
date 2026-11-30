@@ -6,13 +6,20 @@ use App\Laporan\LaporanRegistry;
 use App\Models\Anggota;
 use App\Models\AuditLog;
 use App\Models\Pinjaman;
+use App\Models\RekeningAnggota;
+use App\Models\RekeningTabungan;
 use App\Models\ShuDetail;
 use App\Models\ShuKomponenPembayaran;
+use App\Models\ShuPencairanBatch;
 use App\Models\ShuPeriode;
 use App\Models\Simpanan;
+use App\Models\TabunganTransaksi;
+use App\Services\Dokumen\PenomoranDokumenService;
 use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 /**
@@ -44,7 +51,12 @@ class ShuService
         'pct_wilker' => 0.05,
     ];
 
-    public function __construct(private JurnalKasService $jurnalKas) {}
+    public function __construct(
+        private JurnalKasService $jurnalKas,
+        private ?PenomoranDokumenService $penomoran = null,
+    ) {
+        $this->penomoran ??= app(PenomoranDokumenService::class);
+    }
 
     /** Total SHU dari Laba Rugi YTD (pengganti link eksternal [2]YTD Excel). */
     public function totalShuDariLaba(int $tahun): float
@@ -238,6 +250,21 @@ class ShuService
         $sudahBayarKomponen = (int) $komponenBayar->where('status_bayar', 'sudah')->count();
         $jumlahKomponenBayar = (int) $komponenBayar->count();
 
+        $penyaluranAgg = ShuDetail::where('shu_periode_id', $periode->id)
+            ->where('shu_bersih', '>', 0)
+            ->selectRaw("
+                SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'belum' THEN 1 ELSE 0 END) as belum_memilih,
+                COALESCE(SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'belum' THEN shu_bersih ELSE 0 END), 0) as belum_memilih_nominal,
+                SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'cairkan' THEN 1 ELSE 0 END) as siap_dicairkan,
+                COALESCE(SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'cairkan' THEN shu_bersih ELSE 0 END), 0) as siap_dicairkan_nominal,
+                SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'cairkan' AND (rekening_nomor IS NULL OR rekening_nomor = '') THEN 1 ELSE 0 END) as siap_tanpa_rekening,
+                SUM(CASE WHEN status_bayar = 'sudah' AND (metode_penyaluran IS NULL OR metode_penyaluran != 'tabungan') THEN 1 ELSE 0 END) as sudah_dicairkan,
+                COALESCE(SUM(CASE WHEN status_bayar = 'sudah' AND (metode_penyaluran IS NULL OR metode_penyaluran != 'tabungan') THEN shu_bersih ELSE 0 END), 0) as sudah_dicairkan_nominal,
+                SUM(CASE WHEN status_bayar = 'sudah' AND metode_penyaluran = 'tabungan' THEN 1 ELSE 0 END) as sudah_ditabungkan,
+                COALESCE(SUM(CASE WHEN status_bayar = 'sudah' AND metode_penyaluran = 'tabungan' THEN shu_bersih ELSE 0 END), 0) as sudah_ditabungkan_nominal
+            ")
+            ->first();
+
         return [
             'komponen' => $komponen,
             'custom' => $periode->daftarCustom(),
@@ -267,6 +294,17 @@ class ShuService
             'terbayar_komponen' => $terbayarKomponen,
             'sudah_bayar_komponen' => $sudahBayarKomponen,
             'jumlah_komponen_bayar' => $jumlahKomponenBayar,
+            'penyaluran' => [
+                'belum_memilih' => (int) ($penyaluranAgg->belum_memilih ?? 0),
+                'belum_memilih_nominal' => (float) ($penyaluranAgg->belum_memilih_nominal ?? 0),
+                'siap_dicairkan' => (int) ($penyaluranAgg->siap_dicairkan ?? 0),
+                'siap_dicairkan_nominal' => (float) ($penyaluranAgg->siap_dicairkan_nominal ?? 0),
+                'siap_tanpa_rekening' => (int) ($penyaluranAgg->siap_tanpa_rekening ?? 0),
+                'sudah_dicairkan' => (int) ($penyaluranAgg->sudah_dicairkan ?? 0),
+                'sudah_dicairkan_nominal' => (float) ($penyaluranAgg->sudah_dicairkan_nominal ?? 0),
+                'sudah_ditabungkan' => (int) ($penyaluranAgg->sudah_ditabungkan ?? 0),
+                'sudah_ditabungkan_nominal' => (float) ($penyaluranAgg->sudah_ditabungkan_nominal ?? 0),
+            ],
         ];
     }
 
@@ -288,7 +326,7 @@ class ShuService
         return $periode->refresh();
     }
 
-    public function finalisasi(ShuPeriode $periode, int $userId): ShuPeriode
+    public function finalisasi(ShuPeriode $periode, int $userId, ?string $batasPilihan = null): ShuPeriode
     {
         if ($periode->status !== 'diajukan') {
             throw new RuntimeException('Hanya periode yang Diajukan (selesai dibahas) bisa difinalisasi.');
@@ -303,6 +341,7 @@ class ShuService
             'status' => 'final',
             'finalized_by' => $userId,
             'finalized_at' => now(),
+            'batas_pilihan_at' => $batasPilihan ? Carbon::parse($batasPilihan)->toDateString() : $periode->batas_pilihan_at,
         ]);
 
         $this->syncPembayaranKomponen($periode);
@@ -310,11 +349,375 @@ class ShuService
         AuditLog::catat(
             aksi: 'shu_difinalisasi',
             keterangan: "SHU {$periode->tahun_buku} difinalisasi, total: ".number_format((float) $periode->total_shu, 0, ',', '.'),
-            dataBaru: ['shu_periode_id' => $periode->id],
+            dataBaru: [
+                'shu_periode_id' => $periode->id,
+                'batas_pilihan_at' => $periode->batas_pilihan_at?->toDateString(),
+            ],
             userId: $userId,
         );
 
         return $periode->refresh();
+    }
+
+    public function ubahBatasPilihan(ShuPeriode $periode, ?string $batasPilihan, int $userId): ShuPeriode
+    {
+        if (! $periode->isFinal()) {
+            throw new RuntimeException('Batas waktu pilihan hanya dapat diatur setelah periode difinalisasi.');
+        }
+
+        $tanggalBaru = $batasPilihan ? Carbon::parse($batasPilihan)->toDateString() : null;
+        $tanggalLama = $periode->batas_pilihan_at?->toDateString();
+
+        $periode->update(['batas_pilihan_at' => $tanggalBaru]);
+
+        AuditLog::catat(
+            aksi: 'shu_batas_pilihan_diubah',
+            keterangan: "Batas pilihan penyaluran SHU {$periode->tahun_buku} diubah menjadi ".($tanggalBaru ?? 'tanpa batas').'.',
+            dataLama: ['batas_pilihan_at' => $tanggalLama],
+            dataBaru: ['batas_pilihan_at' => $tanggalBaru],
+            userId: $userId,
+        );
+
+        return $periode->refresh();
+    }
+
+    /**
+     * Tetapkan pilihan default = 'cairkan' bagi anggota yang belum memilih
+     * (dipanggil otomatis saat lewat batas_pilihan_at atau manual oleh pengurus).
+     */
+    public function terapkanDefaultLewatBatas(ShuPeriode $periode, ?int $userId = null, bool $paksa = false): int
+    {
+        if (! $periode->isFinal()) {
+            return 0;
+        }
+
+        if (! $paksa && ! $periode->lewatBatasPilihan()) {
+            return 0;
+        }
+
+        $jumlah = DB::transaction(function () use ($periode) {
+            $kandidat = ShuDetail::where('shu_periode_id', $periode->id)
+                ->where('status_bayar', 'belum')
+                ->where('pilihan_anggota', 'belum')
+                ->where('shu_bersih', '>', 0)
+                ->with(['anggota.rekening' => fn ($q) => $q->orderByDesc('is_default')->orderBy('id')])
+                ->lockForUpdate()
+                ->get();
+
+            if ($kandidat->isEmpty()) {
+                return 0;
+            }
+
+            $waktu = now();
+            foreach ($kandidat as $detail) {
+                $rek = $detail->anggota?->rekening?->first();
+                $detail->update([
+                    'pilihan_anggota' => 'cairkan',
+                    'pilihan_otomatis' => true,
+                    'dipilih_pada' => $waktu,
+                    'rekening_bank' => $rek?->nama_bank,
+                    'rekening_nomor' => $rek?->no_rekening,
+                    'rekening_atas_nama' => $rek?->atas_nama,
+                ]);
+            }
+
+            return $kandidat->count();
+        });
+
+        if ($jumlah > 0) {
+            AuditLog::catat(
+                aksi: 'shu_default_cairkan_diterapkan',
+                keterangan: "Penyaluran default Cairkan diterapkan otomatis untuk {$jumlah} anggota pada SHU {$periode->tahun_buku}.",
+                dataBaru: ['shu_periode_id' => $periode->id, 'jumlah' => $jumlah, 'paksa' => $paksa],
+                userId: $userId ?? auth()->id() ?? 1,
+            );
+        }
+
+        return $jumlah;
+    }
+
+    /**
+     * Simpan pilihan penyaluran SHU oleh anggota dari Portal Dashboard:
+     * - 'tabungkan': konversi non-kas langsung ke saldo RekeningTabungan aktif (otomatis lunas).
+     * - 'cairkan': snapshot/simpan rekening bank tujuan ke antrean pencairan batch Bendahara.
+     *
+     * @param  array{mode?: string, rekening_id?: int|null, nama_bank?: string|null, no_rekening?: string|null, atas_nama?: string|null}|null  $rekening
+     */
+    public function pilihPenyaluranAnggota(
+        ShuDetail $detail,
+        Anggota $anggota,
+        string $pilihan,
+        ?array $rekening,
+        int $userId,
+    ): ShuDetail {
+        if ((int) $detail->anggota_id !== (int) $anggota->id) {
+            throw new RuntimeException('Anda tidak berhak memproses rincian SHU ini.');
+        }
+
+        if (! in_array($pilihan, ['cairkan', 'tabungkan'], true)) {
+            throw new RuntimeException('Pilihan penyaluran SHU tidak valid.');
+        }
+
+        $detail->loadMissing('periode');
+        $periode = $detail->periode;
+        if (! $periode || ! $periode->isFinal()) {
+            throw new RuntimeException('Periode SHU belum difinalisasi.');
+        }
+
+        if ((float) $detail->shu_bersih <= 0) {
+            throw new RuntimeException('Nominal SHU bersih Rp 0 tidak perlu disalurkan.');
+        }
+
+        return DB::transaction(function () use ($detail, $anggota, $periode, $pilihan, $rekening, $userId) {
+            $locked = ShuDetail::lockForUpdate()->findOrFail($detail->id);
+
+            if ($locked->sudahDibayar()) {
+                throw new RuntimeException('SHU Anda sudah disalurkan sehingga pilihan tidak dapat diubah.');
+            }
+
+            if ($pilihan === 'tabungkan') {
+                $rekTabungan = RekeningTabungan::where('anggota_id', $anggota->id)
+                    ->where('status', 'aktif')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $rekTabungan) {
+                    throw new RuntimeException(
+                        'Anda belum memiliki rekening tabungan aktif. Silakan buka rekening tabungan terlebih dahulu atau pilih Cairkan ke Rekening Bank.'
+                    );
+                }
+
+                $nominal = (float) $locked->shu_bersih;
+                $saldoSebelum = (float) $rekTabungan->saldo;
+                $saldoSesudah = round($saldoSebelum + $nominal, 2);
+                $tglStr = now()->toDateString();
+                $noBukti = $this->penomoran->berikutnya(PenomoranDokumenService::JENIS_JNK, now());
+
+                $trx = TabunganTransaksi::create([
+                    'rekening_tabungan_id' => $rekTabungan->id,
+                    'anggota_id' => $anggota->id,
+                    'no_bukti' => $noBukti,
+                    'jenis' => 'setor',
+                    'kanal' => 'shu',
+                    'nominal' => $nominal,
+                    'saldo_sebelum' => $saldoSebelum,
+                    'saldo_sesudah' => $saldoSesudah,
+                    'tanggal' => $tglStr,
+                    'keterangan' => "Konversi SHU Tahun Buku {$periode->tahun_buku} ({$rekTabungan->no_rekening})",
+                    'jurnal_kas_id' => null,
+                    'created_by' => $userId,
+                ]);
+
+                $rekTabungan->update(['saldo' => $saldoSesudah]);
+
+                $locked->update([
+                    'pilihan_anggota' => 'tabungkan',
+                    'pilihan_otomatis' => false,
+                    'dipilih_pada' => now(),
+                    'rekening_bank' => null,
+                    'rekening_nomor' => null,
+                    'rekening_atas_nama' => null,
+                    'status_bayar' => 'sudah',
+                    'metode_penyaluran' => 'tabungan',
+                    'dibayar_pada' => now(),
+                    'tanggal_penyaluran' => $tglStr,
+                    'dibayar_oleh' => $userId,
+                    'tabungan_transaksi_id' => $trx->id,
+                ]);
+
+                AuditLog::catat(
+                    aksi: 'shu_ditabungkan',
+                    keterangan: "SHU {$periode->tahun_buku} {$anggota->nama} sebesar Rp ".number_format($nominal, 0, ',', '.')." masuk tabungan {$rekTabungan->no_rekening} ({$noBukti}).",
+                    dataBaru: [
+                        'shu_detail_id' => $locked->id,
+                        'rekening_tabungan_id' => $rekTabungan->id,
+                        'tabungan_transaksi_id' => $trx->id,
+                        'saldo_sesudah' => $saldoSesudah,
+                    ],
+                    userId: $userId,
+                );
+
+                return $locked->refresh();
+            }
+
+            $dataRekening = $this->siapkanRekeningAnggota($anggota, $rekening ?? []);
+
+            $locked->update([
+                'pilihan_anggota' => 'cairkan',
+                'pilihan_otomatis' => false,
+                'dipilih_pada' => now(),
+                'rekening_bank' => $dataRekening['nama_bank'],
+                'rekening_nomor' => $dataRekening['no_rekening'],
+                'rekening_atas_nama' => $dataRekening['atas_nama'],
+            ]);
+
+            AuditLog::catat(
+                aksi: 'shu_pilihan_cairkan',
+                keterangan: "SHU {$periode->tahun_buku} {$anggota->nama} dipilih cairkan ke {$dataRekening['nama_bank']} {$dataRekening['no_rekening']}.",
+                dataBaru: [
+                    'shu_detail_id' => $locked->id,
+                    'rekening_bank' => $dataRekening['nama_bank'],
+                    'rekening_nomor' => $dataRekening['no_rekening'],
+                ],
+                userId: $userId,
+            );
+
+            return $locked->refresh();
+        });
+    }
+
+    /**
+     * Pencairan kolektif (gelombang/batch) SHU anggota oleh Bendahara:
+     * hanya mencatat 1 baris JurnalKas kolektif + menyimpan 1 bukti transfer opsional.
+     *
+     * @param  array<int, int|string>  $detailIds
+     */
+    public function cairkanBatch(
+        ShuPeriode $periode,
+        array $detailIds,
+        string $akun,
+        string $tanggal,
+        ?UploadedFile $bukti,
+        ?string $catatan,
+        int $userId,
+    ): ShuPencairanBatch {
+        if (! $periode->isFinal()) {
+            throw new RuntimeException('Periode SHU belum difinalisasi.');
+        }
+
+        if (! in_array($akun, ['bank', 'kas_kecil'], true)) {
+            throw new RuntimeException("Sumber dana '{$akun}' tidak dikenal.");
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $detailIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            throw new RuntimeException('Pilih minimal satu anggota untuk dicairkan.');
+        }
+
+        $tglCair = Carbon::parse($tanggal)->startOfDay();
+        $tglStr = $tglCair->toDateString();
+
+        $fileMeta = null;
+        if ($bukti !== null) {
+            $path = Storage::disk('local')->putFile("shu/bukti-pencairan/{$periode->tahun_buku}", $bukti);
+            if (! $path) {
+                throw new RuntimeException('Gagal menyimpan bukti transfer pencairan.');
+            }
+            $fileMeta = [
+                'path' => $path,
+                'nama_asli' => $bukti->getClientOriginalName(),
+                'mime' => $bukti->getClientMimeType() ?: 'application/octet-stream',
+            ];
+        }
+
+        try {
+            return DB::transaction(function () use ($periode, $ids, $akun, $tglStr, $fileMeta, $catatan, $userId) {
+                $details = ShuDetail::where('shu_periode_id', $periode->id)
+                    ->whereIn('id', $ids)
+                    ->with(['anggota.rekening' => fn ($q) => $q->orderByDesc('is_default')->orderBy('id')])
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($details->count() !== count($ids)) {
+                    throw new RuntimeException('Sebagian rincian SHU yang dipilih tidak ditemukan pada periode ini.');
+                }
+
+                foreach ($details as $d) {
+                    if ($d->sudahDibayar()) {
+                        throw new RuntimeException("SHU atas nama {$d->anggota?->nama} sudah disalurkan sebelumnya.");
+                    }
+                    if ($d->pilihan_anggota === 'tabungkan') {
+                        throw new RuntimeException("SHU atas nama {$d->anggota?->nama} memilih masuk tabungan dan tidak dapat dicairkan.");
+                    }
+                    if ((float) $d->shu_bersih <= 0) {
+                        throw new RuntimeException("Nominal SHU bersih atas nama {$d->anggota?->nama} Rp 0.");
+                    }
+                }
+
+                $urutan = ShuPencairanBatch::where('shu_periode_id', $periode->id)
+                    ->lockForUpdate()
+                    ->count() + 1;
+
+                do {
+                    $kodeBatch = sprintf('SHU-%d-B%02d', $periode->tahun_buku, $urutan);
+                    $sudahAda = ShuPencairanBatch::where('kode_batch', $kodeBatch)->exists();
+                    $urutan++;
+                } while ($sudahAda);
+
+                $jumlahAnggota = $details->count();
+                $totalNominal = round((float) $details->sum('shu_bersih'), 2);
+                $catatanBersih = $catatan ? trim($catatan) : null;
+
+                $jurnal = $this->jurnalKas->catat(
+                    tipe: 'keluar',
+                    kategori: 'pembayaran_shu',
+                    kantong: $akun,
+                    jumlah: $totalNominal,
+                    keterangan: "Pencairan SHU {$periode->tahun_buku} — {$kodeBatch} ({$jumlahAnggota} anggota)",
+                    referensiId: $periode->id,
+                    tanggal: $tglStr,
+                    userId: $userId,
+                    subJudul: $catatanBersih ?: "Pencairan massal {$jumlahAnggota} anggota",
+                );
+
+                $batch = ShuPencairanBatch::create([
+                    'shu_periode_id' => $periode->id,
+                    'kode_batch' => $kodeBatch,
+                    'akun' => $akun,
+                    'tanggal_cair' => $tglStr,
+                    'jumlah_anggota' => $jumlahAnggota,
+                    'total_nominal' => $totalNominal,
+                    'bukti_path' => $fileMeta['path'] ?? null,
+                    'bukti_nama_asli' => $fileMeta['nama_asli'] ?? null,
+                    'bukti_mime' => $fileMeta['mime'] ?? null,
+                    'catatan' => $catatanBersih,
+                    'jurnal_id' => $jurnal->id,
+                    'dicairkan_oleh' => $userId,
+                ]);
+
+                $metode = $akun === 'kas_kecil' ? 'tunai' : 'transfer';
+                $waktu = now();
+
+                foreach ($details as $d) {
+                    $rekDefault = empty($d->rekening_nomor) ? $d->anggota?->rekening?->first() : null;
+                    $d->update([
+                        'pilihan_anggota' => 'cairkan',
+                        'dipilih_pada' => $d->dipilih_pada ?? $waktu,
+                        'rekening_bank' => $d->rekening_bank ?: $rekDefault?->nama_bank,
+                        'rekening_nomor' => $d->rekening_nomor ?: $rekDefault?->no_rekening,
+                        'rekening_atas_nama' => $d->rekening_atas_nama ?: $rekDefault?->atas_nama,
+                        'status_bayar' => 'sudah',
+                        'metode_penyaluran' => $metode,
+                        'dibayar_pada' => $waktu,
+                        'tanggal_penyaluran' => $tglStr,
+                        'dibayar_oleh' => $userId,
+                        'jurnal_id' => $jurnal->id,
+                        'shu_pencairan_batch_id' => $batch->id,
+                    ]);
+                }
+
+                AuditLog::catat(
+                    aksi: 'shu_batch_dicairkan',
+                    keterangan: "Pencairan SHU {$periode->tahun_buku} {$kodeBatch} ({$jumlahAnggota} anggota) sebesar Rp ".number_format($totalNominal, 0, ',', '.')." via {$akun}.",
+                    dataBaru: [
+                        'shu_periode_id' => $periode->id,
+                        'shu_pencairan_batch_id' => $batch->id,
+                        'kode_batch' => $kodeBatch,
+                        'jumlah_anggota' => $jumlahAnggota,
+                        'total_nominal' => $totalNominal,
+                        'jurnal_id' => $jurnal->id,
+                    ],
+                    userId: $userId,
+                );
+
+                return $batch->refresh();
+            });
+        } catch (\Throwable $e) {
+            if ($fileMeta && ! empty($fileMeta['path'])) {
+                Storage::disk('local')->delete($fileMeta['path']);
+            }
+            throw $e;
+        }
     }
 
     /** Bayar SHU satu anggota tunai/transfer via JurnalKas (periode harus final). */
@@ -331,7 +734,9 @@ class ShuService
             throw new RuntimeException("Sumber dana '{$akun}' tidak dikenal.");
         }
 
-        return DB::transaction(function () use ($detail, $periode, $akun, $tanggal, $userId) {
+        $tglStr = Carbon::parse($tanggal)->format('Y-m-d');
+
+        return DB::transaction(function () use ($detail, $periode, $akun, $tglStr, $userId) {
             $bersih = (float) $detail->shu_bersih;
             $jurnalId = null;
 
@@ -344,15 +749,19 @@ class ShuService
                     jumlah: $bersih,
                     keterangan: "Pembayaran SHU {$periode->tahun_buku} — {$detail->anggota->nama}",
                     referensiId: $detail->id,
-                    tanggal: Carbon::parse($tanggal)->format('Y-m-d'),
+                    tanggal: $tglStr,
                     userId: $userId,
                 );
                 $jurnalId = $jurnal->id;
             }
 
             $detail->update([
+                'pilihan_anggota' => $detail->pilihan_anggota === 'belum' ? 'cairkan' : $detail->pilihan_anggota,
+                'dipilih_pada' => $detail->dipilih_pada ?? now(),
                 'status_bayar' => 'sudah',
+                'metode_penyaluran' => $akun === 'kas_kecil' ? 'tunai' : 'transfer',
                 'dibayar_pada' => now(),
+                'tanggal_penyaluran' => $tglStr,
                 'dibayar_oleh' => $userId,
                 'jurnal_id' => $jurnalId,
             ]);
@@ -761,6 +1170,7 @@ class ShuService
                     'jabatan' => trim((string) ($r['jabatan'] ?? '')),
                     'nominal' => (float) ($r['nominal'] ?? 0),
                 ];
+
                 continue;
             }
             $anggota = Anggota::find($r['anggota_id']);
@@ -780,6 +1190,52 @@ class ShuService
         }
 
         return $hasil;
+    }
+
+    private function siapkanRekeningAnggota(Anggota $anggota, array $rekening): array
+    {
+        $mode = $rekening['mode'] ?? '';
+
+        if ($mode === 'tersimpan') {
+            $id = (int) ($rekening['rekening_id'] ?? 0);
+            $r = RekeningAnggota::where('anggota_id', $anggota->id)->find($id);
+            if (! $r) {
+                throw new RuntimeException('Rekening tujuan yang dipilih tidak ditemukan.');
+            }
+
+            return [
+                'nama_bank' => $r->nama_bank,
+                'no_rekening' => $r->no_rekening,
+                'atas_nama' => $r->atas_nama,
+            ];
+        }
+
+        if ($mode === 'baru') {
+            $namaBank = trim((string) ($rekening['nama_bank'] ?? ''));
+            $noRekening = trim((string) ($rekening['no_rekening'] ?? ''));
+            $atasNama = trim((string) ($rekening['atas_nama'] ?? ''));
+
+            if ($namaBank === '' || $noRekening === '' || $atasNama === '') {
+                throw new RuntimeException('Nama bank, nomor rekening, dan nama pemilik rekening wajib diisi.');
+            }
+
+            $jumlahRekening = RekeningAnggota::where('anggota_id', $anggota->id)->count();
+            $rekeningBaru = RekeningAnggota::create([
+                'anggota_id' => $anggota->id,
+                'nama_bank' => $namaBank,
+                'no_rekening' => $noRekening,
+                'atas_nama' => $atasNama,
+                'is_default' => $jumlahRekening === 0,
+            ]);
+
+            return [
+                'nama_bank' => $rekeningBaru->nama_bank,
+                'no_rekening' => $rekeningBaru->no_rekening,
+                'atas_nama' => $rekeningBaru->atas_nama,
+            ];
+        }
+
+        throw new RuntimeException('Silakan pilih atau isi rekening bank tujuan terlebih dahulu.');
     }
 
     private function normalkanRincian(?array $rincian): ?array

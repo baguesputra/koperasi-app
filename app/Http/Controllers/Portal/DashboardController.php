@@ -10,6 +10,9 @@ use App\Models\PengajuanTransaksiTabungan;
 use App\Models\RekeningTabungan;
 use App\Models\SettingBungaTabungan;
 use App\Models\SettingSimpanan;
+use App\Models\ShuDetail;
+use App\Models\ShuPeriode;
+use App\Services\Keuangan\ShuService;
 use App\Services\Pinjaman\EligibilitasPinjamanService;
 use App\Services\Pinjaman\PengajuanPinjamanService;
 use App\Services\Tabungan\PerhitunganBungaTabunganService;
@@ -184,7 +187,7 @@ class DashboardController extends Controller
                     ->map(fn ($t) => [
                         'tipe' => $t->isKredit() ? ($t->jenis === 'bunga' ? 'tabungan_bunga' : 'tabungan_masuk') : 'tabungan_keluar',
                         'label' => match ($t->jenis) {
-                            'setor' => 'Setor Tabungan',
+                            'setor' => $t->kanal === 'shu' ? 'SHU Masuk Tabungan' : 'Setor Tabungan',
                             'bunga' => 'Bunga Tabungan',
                             'tarik' => 'Tarik Tabungan',
                             'tutup_rekening' => 'Penutupan Tabungan',
@@ -255,6 +258,58 @@ class DashboardController extends Controller
                     'status' => $pp->status,
                     'tanggal_pengajuan' => $pp->tanggal_pengajuan->format('d M Y'),
                 ]);
+
+        $rekeningTersimpan = $anggota->rekening()
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get(['id', 'nama_bank', 'no_rekening', 'atas_nama', 'is_default'])
+            ->map(fn ($r) => [
+                'id' => $r->id,
+                'nama_bank' => $r->nama_bank,
+                'no_rekening' => $r->no_rekening,
+                'atas_nama' => $r->atas_nama,
+                'is_default' => (bool) $r->is_default,
+            ])
+            ->values();
+
+        $shuDetailTerbaru = ShuDetail::query()
+            ->where('anggota_id', $anggota->id)
+            ->where('shu_bersih', '>', 0)
+            ->whereHas('periode', fn ($q) => $q->where('status', 'final'))
+            ->with(['periode', 'batch'])
+            ->orderByDesc(
+                ShuPeriode::select('tahun_buku')
+                    ->whereColumn('shu_periode.id', 'shu_detail.shu_periode_id')
+                    ->limit(1)
+            )
+            ->first();
+
+        if ($shuDetailTerbaru && $shuDetailTerbaru->pilihan_anggota === 'belum' && $shuDetailTerbaru->periode?->lewatBatasPilihan()) {
+            app(ShuService::class)->terapkanDefaultLewatBatas($shuDetailTerbaru->periode);
+            $shuDetailTerbaru->refresh();
+        }
+
+        $shuAnggota = $shuDetailTerbaru ? [
+            'detail_id' => $shuDetailTerbaru->id,
+            'tahun_buku' => (int) $shuDetailTerbaru->periode->tahun_buku,
+            'shu_modal' => (float) $shuDetailTerbaru->shu_modal,
+            'shu_transaksi' => (float) $shuDetailTerbaru->shu_transaksi,
+            'shu_bruto' => (float) $shuDetailTerbaru->shu_bruto,
+            'shu_bersih' => (float) $shuDetailTerbaru->shu_bersih,
+            'pilihan_anggota' => $shuDetailTerbaru->pilihan_anggota,
+            'pilihan_otomatis' => (bool) $shuDetailTerbaru->pilihan_otomatis,
+            'dipilih_pada' => $shuDetailTerbaru->dipilih_pada?->locale('id')->translatedFormat('d F Y'),
+            'status_bayar' => $shuDetailTerbaru->status_bayar,
+            'metode_penyaluran' => $shuDetailTerbaru->metode_penyaluran,
+            'tanggal_penyaluran' => $shuDetailTerbaru->tanggal_penyaluran?->locale('id')->translatedFormat('d F Y'),
+            'rekening_bank' => $shuDetailTerbaru->rekening_bank,
+            'rekening_nomor' => $shuDetailTerbaru->rekening_nomor,
+            'rekening_atas_nama' => $shuDetailTerbaru->rekening_atas_nama,
+            'kode_batch' => $shuDetailTerbaru->batch?->kode_batch,
+            'batas_pilihan_at' => $shuDetailTerbaru->periode->batas_pilihan_at?->format('Y-m-d'),
+            'batas_pilihan_label' => $shuDetailTerbaru->periode->batas_pilihan_at?->locale('id')->translatedFormat('d F Y'),
+            'lewat_batas_pilihan' => $shuDetailTerbaru->periode->lewatBatasPilihan(),
+        ] : null;
 
         return Inertia::render('Portal/Dashboard', [
             'anggota' => [
@@ -335,6 +390,8 @@ class DashboardController extends Controller
             'tabungan' => $tabunganRingkasan,
             'sukuBungaTabunganAktif' => $sukuBungaTabunganAktif,
             'settingSimpanan' => $settingSimpanan,
+            'shuAnggota' => $shuAnggota,
+            'rekeningTersimpan' => $rekeningTersimpan,
         ]);
     }
 }

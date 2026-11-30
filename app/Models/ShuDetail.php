@@ -23,10 +23,20 @@ class ShuDetail extends Model
         'shu_transaksi',
         'shu_bruto',
         'shu_bersih',
+        'pilihan_anggota',
+        'pilihan_otomatis',
+        'dipilih_pada',
+        'rekening_bank',
+        'rekening_nomor',
+        'rekening_atas_nama',
         'status_bayar',
+        'metode_penyaluran',
         'dibayar_pada',
+        'tanggal_penyaluran',
         'dibayar_oleh',
         'jurnal_id',
+        'shu_pencairan_batch_id',
+        'tabungan_transaksi_id',
     ];
 
     protected $casts = [
@@ -38,7 +48,10 @@ class ShuDetail extends Model
         'shu_transaksi' => 'decimal:2',
         'shu_bruto' => 'decimal:2',
         'shu_bersih' => 'decimal:2',
+        'pilihan_otomatis' => 'boolean',
+        'dipilih_pada' => 'datetime',
         'dibayar_pada' => 'datetime',
+        'tanggal_penyaluran' => 'date',
     ];
 
     public function periode(): BelongsTo
@@ -61,8 +74,28 @@ class ShuDetail extends Model
         return $this->belongsTo(JurnalKas::class, 'jurnal_id');
     }
 
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(ShuPencairanBatch::class, 'shu_pencairan_batch_id');
+    }
+
+    public function tabunganTransaksi(): BelongsTo
+    {
+        return $this->belongsTo(TabunganTransaksi::class, 'tabungan_transaksi_id');
+    }
+
     public function sudahDibayar(): bool
     {
         return $this->status_bayar === 'sudah';
+    }
+
+    public function ditabungkan(): bool
+    {
+        return $this->sudahDibayar() && $this->metode_penyaluran === 'tabungan';
+    }
+
+    public function siapDicairkan(): bool
+    {
+        return ! $this->sudahDibayar() && $this->pilihan_anggota === 'cairkan';
     }
 }

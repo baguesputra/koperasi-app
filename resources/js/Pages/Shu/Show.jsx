@@ -19,7 +19,7 @@ const TABS = [
     { kunci: 'komponen', label: 'Komponen SHU' },
     { kunci: 'pengurus', label: 'SHU Pengurus & Pengawas' },
     { kunci: 'distribusi', label: 'Distribusi SHU Anggota' },
-    { kunci: 'bayar', label: 'Bayar' },
+    { kunci: 'bayar', label: 'Penyaluran & Bayar' },
 ];
 
 const BADGE = {
@@ -28,7 +28,7 @@ const BADGE = {
     final: 'bg-brand-green-light text-brand-green-dark',
 };
 
-export default function Show({ periode, ringkasan, detail, sums = {}, daftarAnggota = [], filters = {}, komponen_bayar = [] }) {
+export default function Show({ periode, ringkasan, detail, sums = {}, daftarAnggota = [], filters = {}, komponen_bayar = [], penyaluran = { antrean: [], batches: [] } }) {
     const { auth } = usePage().props;
     const bisaKelola = auth.user?.permissions?.includes('shu.kelola');
     // Normalisasi: kadang datang sebagai objek/Collection, pastikan array.
@@ -75,6 +75,7 @@ export default function Show({ periode, ringkasan, detail, sums = {}, daftarAngg
     const [pengurus, setPengurus] = useState(periode.pengurus_rincian ?? []);
     const [pengawas, setPengawas] = useState(periode.pengawas_rincian ?? []);
     const [menyimpanRincian, setMenyimpanRincian] = useState(false);
+    const [batasPilihanFinal, setBatasPilihanFinal] = useState(periode.batas_pilihan_at ?? '');
 
     function simpanRincian() {
         if (periode.status !== 'draft' || !bisaKelola) return;
@@ -96,7 +97,11 @@ export default function Show({ periode, ringkasan, detail, sums = {}, daftarAngg
 
     function finalisasi() {
         if (!confirm(`Setujui & finalisasi SHU ${periode.tahun_buku}? Setelah final tidak bisa diubah.`)) return;
-        router.post(route('shu.finalisasi', periode.id), {}, withIdempotencyKey({ preserveScroll: true }));
+        router.post(
+            route('shu.finalisasi', periode.id),
+            { batas_pilihan_at: batasPilihanFinal || null },
+            withIdempotencyKey({ preserveScroll: true })
+        );
     }
 
     function bayarSatu(id) {
@@ -135,11 +140,23 @@ export default function Show({ periode, ringkasan, detail, sums = {}, daftarAngg
 
             {periode.status === 'diajukan' && bisaKelola && (
                 <Card className="mb-4 border-sky-300">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-end gap-3">
                         <p className="text-sm text-slate-600 flex-1 min-w-[200px]">
                             Periode dikunci untuk dibahas meeting. Kembalikan ke draft bila ada revisi,
                             atau setujui untuk finalisasi.
                         </p>
+                        <div>
+                            <label htmlFor="batas-pilihan-final" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Batas pilihan anggota (opsional)
+                            </label>
+                            <input
+                                id="batas-pilihan-final"
+                                type="date"
+                                value={batasPilihanFinal}
+                                onChange={(e) => setBatasPilihanFinal(e.target.value)}
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-brand-navy focus:outline-none"
+                            />
+                        </div>
                         <Button size="sm" variant="secondary" onClick={kembalikan}>
                             <RotateCcw size={16} />
                             Kembalikan ke Draft
@@ -243,6 +260,7 @@ export default function Show({ periode, ringkasan, detail, sums = {}, daftarAngg
                         periode={periode}
                         ringkasan={ringkasan}
                         komponenBayar={komponen_bayar}
+                        penyaluran={penyaluran}
                         akun={bayarAkun}
                         setAkun={setBayarAkun}
                         tanggal={bayarTanggal}

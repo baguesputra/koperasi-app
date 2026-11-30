@@ -29,6 +29,7 @@ class ShuPeriode extends Model
         'status',
         'finalized_by',
         'finalized_at',
+        'batas_pilihan_at',
         'diajukan_by',
         'diajukan_at',
     ];
@@ -48,6 +49,7 @@ class ShuPeriode extends Model
         'pengawas_rincian' => 'array',
         'diajukan_at' => 'datetime',
         'finalized_at' => 'datetime',
+        'batas_pilihan_at' => 'date',
     ];
 
     public const KOMPONEN = [
@@ -76,6 +78,11 @@ class ShuPeriode extends Model
     public function detail(): HasMany
     {
         return $this->hasMany(ShuDetail::class, 'shu_periode_id');
+    }
+
+    public function pencairanBatch(): HasMany
+    {
+        return $this->hasMany(ShuPencairanBatch::class, 'shu_periode_id')->orderByDesc('id');
     }
 
     /** Komponen tambahan per periode (selain 8 bawaan permanen). */
@@ -108,6 +115,13 @@ class ShuPeriode extends Model
     public function bisaDiubah(): bool
     {
         return $this->status === 'draft';
+    }
+
+    public function lewatBatasPilihan(): bool
+    {
+        return $this->isFinal()
+            && $this->batas_pilihan_at !== null
+            && now()->startOfDay()->gt($this->batas_pilihan_at->copy()->startOfDay());
     }
 
     /** Total persen 8 bawaan + custom (Excel: harus 100%). */
