@@ -194,21 +194,34 @@ class LaporanTest extends TestCase
 
         $nilai = fn (string $pos) => collect($hasil['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
 
-        // Aktiva: kas 5jt + piutang (1,2jt − 400rb) = 5,8jt.
-        $this->assertEquals(800_000, $nilai('Piutang'));
+        // Aktiva: kas 5jt + pinjaman beredar (1,2jt − 400rb) = 5,8jt.
+        $this->assertEquals(800_000, $nilai('Pinjaman Beredar'));
         $this->assertEquals(5_800_000, $nilai('TOTAL AKTIVA'));
-        // Pasiva: simpanan pokok 100rb + wajib 50rb + dana sosial 0 + SHU (12rb − 0) -> Total Kewajiban 162rb.
+        // Pasiva — Kewajiban Lancar: tabungan 0 + dana sosial 0 + hutang 0 = 0.
         // Saldo Anggota Lama sudah dihapus dari Kewajiban Lancar.
         $this->assertNull(collect($hasil['rows'])->firstWhere(fn ($r) => $r[0] === 'Saldo Anggota Lama'));
+        $this->assertEquals(0, $nilai('Total Kewajiban'));
+        // Pasiva — Modal & Ekuitas: modal 3jt + pokok 100rb + wajib 50rb + cadangan ditahan 2,638jt + SHU 12rb = 5,8jt.
+        $this->assertEquals(3_000_000, $nilai('Modal'));
         $this->assertEquals(100_000, $nilai('Simpanan Pokok'));
         $this->assertEquals(50_000, $nilai('Simpanan Wajib'));
+        $this->assertEquals(2_638_000, $nilai('Dana Cadangan Ditahan'));
         $this->assertEquals(12_000, $nilai('Selisih Hasil Usaha'));
-        $this->assertEquals(162_000, $nilai('Total Kewajiban'));
-        // Modal: modal tetap 3jt + laba ditahan 2,638jt = 5,638jt.
-        $this->assertEquals(3_000_000, $nilai('Modal'));
-        $this->assertEquals(2_638_000, $nilai('Laba/Rugi Ditahan'));
-        $this->assertEquals(5_638_000, $nilai('Total Modal'));
+        $this->assertEquals(5_800_000, $nilai('Total Modal'));
         $this->assertEquals(5_800_000, $nilai('TOTAL KEWAJIBAN DAN MODAL'));
+
+        $this->assertSame(
+            ['Bank', 'Kas', 'Pinjaman Beredar'],
+            array_column($hasil['skontro']['kiri']['kelompok'][0]['baris'], 'label')
+        );
+        $this->assertSame(
+            ['Tabungan Anggota', 'Dana Sosial', 'Hutang'],
+            array_column($hasil['skontro']['kanan']['kelompok'][0]['baris'], 'label')
+        );
+        $this->assertSame(
+            ['Modal', 'Simpanan Pokok', 'Simpanan Wajib', 'Dana Cadangan Ditahan', 'Selisih Hasil Usaha'],
+            array_column($hasil['skontro']['kanan']['kelompok'][1]['baris'], 'label')
+        );
 
         $this->assertSame('Rp 0 — Seimbang', collect($hasil['ringkasan'])->firstWhere(fn ($r) => str_contains($r[0], 'Selisih'))[1]);
 
@@ -247,7 +260,7 @@ class LaporanTest extends TestCase
         // Dana tak dibagi dari periode 2025 = 10jt - (20% + 40% + 10% + 5%) = 2,5jt.
         // Sisa SHU periode 2025 otomatis ditambahkan ke base 17.663.447,20!
         $this->assertEquals(20_409_831, $nilai('Modal'));
-        $this->assertGreaterThan(17_663_447, $nilai('Laba/Rugi Ditahan'));
+        $this->assertGreaterThan(17_663_447, $nilai('Dana Cadangan Ditahan'));
     }
 
     public function test_shu_menghitung_bunga_bank_bukan_modal(): void
@@ -299,15 +312,15 @@ class LaporanTest extends TestCase
 
         $def = LaporanRegistry::ambil('neraca');
 
-        // Cut-off kemarin: pinjaman belum cair → piutang 0.
+        // Cut-off kemarin: pinjaman belum cair → pinjaman beredar 0.
         $kemarin = $def['data'](request()->merge(['tanggal' => now()->subDay()->format('Y-m-d')]));
         $nilaiKemarin = fn (string $pos) => collect($kemarin['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
-        $this->assertEquals(0, $nilaiKemarin('Piutang'));
+        $this->assertEquals(0, $nilaiKemarin('Pinjaman Beredar'));
 
         // Cut-off hari ini: 900rb − 300rb = 600rb.
         $kini = $def['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiKini = fn (string $pos) => collect($kini['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
-        $this->assertEquals(600_000, $nilaiKini('Piutang'));
+        $this->assertEquals(600_000, $nilaiKini('Pinjaman Beredar'));
     }
 
     public function test_export_excel_dan_pdf_berjalan(): void

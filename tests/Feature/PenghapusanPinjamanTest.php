@@ -233,7 +233,7 @@ class PenghapusanPinjamanTest extends TestCase
 
         $neracaAwal = LaporanRegistry::ambil('neraca')['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiAwal = fn (string $pos) => collect($neracaAwal['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
-        $this->assertEquals(800_000, $nilaiAwal('Piutang'));
+        $this->assertEquals(800_000, $nilaiAwal('Pinjaman Beredar'));
         $this->assertSame('Rp 0 — Seimbang', collect($neracaAwal['ringkasan'])->firstWhere(fn ($r) => str_contains($r[0], 'Selisih'))[1]);
 
         $saldoBankAwal = (float) KasKoperasi::first()->saldo_bank;
@@ -315,7 +315,7 @@ class PenghapusanPinjamanTest extends TestCase
         $neracaAkhir = LaporanRegistry::ambil('neraca')['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiAkhir = fn (string $pos) => collect($neracaAkhir['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
 
-        $this->assertEquals(0, $nilaiAkhir('Piutang'));
+        $this->assertEquals(0, $nilaiAkhir('Pinjaman Beredar'));
         $this->assertEquals(100_000, $nilaiAkhir('Simpanan Pokok'));
         $this->assertEquals(200_000, $nilaiAkhir('Simpanan Wajib'));
         $this->assertEquals(-788_000, $nilaiAkhir('Selisih Hasil Usaha'));

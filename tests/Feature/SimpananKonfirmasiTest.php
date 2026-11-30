@@ -118,7 +118,7 @@ class SimpananKonfirmasiTest extends TestCase
         $neracaAwal = LaporanRegistry::ambil('neraca')['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiAwal = fn (string $pos) => collect($neracaAwal['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
         $wajibAwal = $nilaiAwal('Simpanan Wajib');
-        $sosialAwal = $nilaiAwal('Asuransi Sosial');
+        $sosialAwal = $nilaiAwal('Dana Sosial');
 
         $this->post(route('bendahara.simpanan.konfirmasi'), [
             'anggota_ids' => [$a1->id],
@@ -172,7 +172,7 @@ class SimpananKonfirmasiTest extends TestCase
         $neracaAkhir = LaporanRegistry::ambil('neraca')['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiAkhir = fn (string $pos) => collect($neracaAkhir['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
         $this->assertEquals($wajibAwal, $nilaiAkhir('Simpanan Wajib'));
-        $this->assertEquals($sosialAwal, $nilaiAkhir('Asuransi Sosial'));
+        $this->assertEquals($sosialAwal, $nilaiAkhir('Dana Sosial'));
         $this->assertEquals($bankAwal, $nilaiAkhir('Bank'));
 
         $this->assertTrue(AuditLog::where('aksi', 'simpanan_konfirmasi_dibatalkan')->exists());

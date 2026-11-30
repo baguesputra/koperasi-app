@@ -128,7 +128,7 @@ class AngsuranKonfirmasiTest extends TestCase
         $bankSebelum3 = (float) KasKoperasi::first()->saldo_bank;
         $neracaSebelum3 = LaporanRegistry::ambil('neraca')['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiSebelum3 = fn (string $pos) => collect($neracaSebelum3['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
-        $piutangSebelum3 = $nilaiSebelum3('Piutang');
+        $piutangSebelum3 = $nilaiSebelum3('Pinjaman Beredar');
         $shuSebelum3 = $nilaiSebelum3('Selisih Hasil Usaha');
 
         // Konfirmasi cicilan ke-3 → pinjaman otomatis jadi lunas
@@ -173,7 +173,7 @@ class AngsuranKonfirmasiTest extends TestCase
 
         $neracaSetelah = LaporanRegistry::ambil('neraca')['data'](request()->merge(['tanggal' => $hariIni]));
         $nilaiSetelah = fn (string $pos) => collect($neracaSetelah['rows'])->firstWhere(fn ($r) => $r[0] === $pos)[1];
-        $this->assertEquals($piutangSebelum3, $nilaiSetelah('Piutang'));
+        $this->assertEquals($piutangSebelum3, $nilaiSetelah('Pinjaman Beredar'));
         $this->assertEquals($shuSebelum3, $nilaiSetelah('Selisih Hasil Usaha'));
         $this->assertEquals($bankSebelum3, $nilaiSetelah('Bank'));
 

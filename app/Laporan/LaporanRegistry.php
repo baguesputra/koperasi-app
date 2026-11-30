@@ -211,8 +211,15 @@ class LaporanRegistry
                     $totalAktiva = $aktivaLancar;
 
                     // II. Kewajiban Lancar
+                    $danaSosial = round(self::danaSosialPerTanggal($cutoff), 2);
+                    $tabunganAnggota = round(self::tabunganPerTanggal($tgl), 2);
+                    $hutang = round(self::hutangPengembalianResignPerTanggal($cutoff) + self::hutangShuAnggotaPerTanggal($cutoff), 2);
+
+                    $totalKewajiban = round($tabunganAnggota + $danaSosial + $hutang, 2);
+
+                    // III. Modal & Ekuitas
                     // Simpanan anggota aktif maupun nonaktif (mis. dinonaktifkan karena penghapusan pinjaman,
-                    // di mana simpanan belum dicairkan/resign) tetap tercatat sebagai kewajiban simpanan.
+                    // di mana simpanan belum dicairkan/resign) tetap tercatat pada Simpanan Pokok & Wajib.
                     $simpananPokok = round((float) DB::table('simpanan')
                         ->join('anggota', 'anggota.id', '=', 'simpanan.anggota_id')
                         ->where('simpanan.jenis', 'pokok')
@@ -227,21 +234,15 @@ class LaporanRegistry
                         ->where('simpanan.tanggal_input', '<=', $cutoff)
                         ->sum('simpanan.jumlah'), 2);
 
-                    $asuransiSosial = round(self::danaSosialPerTanggal($cutoff), 2);
-                    $tabunganAnggota = round(self::tabunganPerTanggal($tgl), 2);
                     $shu = self::shuTahunBerjalan($tahun, $cutoff);
                     $shuNilai = round((float) $shu['shu'], 2);
-                    $hutang = round(self::hutangPengembalianResignPerTanggal($cutoff), 2);
 
-                    $totalKewajiban = round($simpananPokok + $simpananWajib + $tabunganAnggota + $asuransiSosial + $shuNilai + $hutang, 2);
-
-                    // III. Modal
                     $modalTetap = round((float) config('koperasi.modal_tetap', 20_409_831), 2);
                     $baseLabaDitahan = (float) config('koperasi.laba_ditahan_historis', 17_663_447.20);
                     $sisaDanaShu = self::akumulasiSisaDanaShu($tahun);
-                    $labaRugiDitahan = round($baseLabaDitahan + $sisaDanaShu, 2);
+                    $danaCadanganDitahan = round($baseLabaDitahan + $sisaDanaShu, 2);
 
-                    $totalModal = round($modalTetap + $labaRugiDitahan, 2);
+                    $totalModal = round($modalTetap + $simpananPokok + $simpananWajib + $danaCadanganDitahan + $shuNilai, 2);
                     $totalKewajibanDanModal = round($totalKewajiban + $totalModal, 2);
                     $selisih = round($totalAktiva - $totalKewajibanDanModal, 2);
 
@@ -260,23 +261,23 @@ class LaporanRegistry
                     $bagian('Aktiva Lancar');
                     $baris('Bank', $bank);
                     $baris('Kas', $kasKecil);
-                    $baris('Piutang', $piutang);
+                    $baris('Pinjaman Beredar', $piutang);
                     $baris('Total Aktiva Lancar', $aktivaLancar, 'subtotal');
                     $baris('TOTAL AKTIVA', $totalAktiva, 'subtotal');
 
                     $bagian('II. KEWAJIBAN DAN MODAL');
                     $bagian('Kewajiban Lancar');
-                    $baris('Simpanan Pokok', $simpananPokok);
-                    $baris('Simpanan Wajib', $simpananWajib);
                     $baris('Tabungan Anggota', $tabunganAnggota);
-                    $baris('Asuransi Sosial', $asuransiSosial);
-                    $baris('Selisih Hasil Usaha', $shuNilai);
+                    $baris('Dana Sosial', $danaSosial);
                     $baris('Hutang', $hutang);
                     $baris('Total Kewajiban', $totalKewajiban, 'subtotal');
 
                     $bagian('Modal & Ekuitas');
                     $baris('Modal', $modalTetap);
-                    $baris('Laba/Rugi Ditahan', $labaRugiDitahan);
+                    $baris('Simpanan Pokok', $simpananPokok);
+                    $baris('Simpanan Wajib', $simpananWajib);
+                    $baris('Dana Cadangan Ditahan', $danaCadanganDitahan);
+                    $baris('Selisih Hasil Usaha', $shuNilai);
                     $baris('Total Modal', $totalModal, 'subtotal');
 
                     $baris('TOTAL KEWAJIBAN DAN MODAL', $totalKewajibanDanModal, 'subtotal');
@@ -291,7 +292,7 @@ class LaporanRegistry
                             ['Total Kewajiban dan Modal', self::rupiah($totalKewajibanDanModal)],
                             ['Selisih (Aktiva − Kewajiban & Modal)', self::rupiah($selisih).($selisih == 0 ? ' — Seimbang' : ' — TIDAK SEIMBANG')],
                         ],
-                        'Laporan posisi keuangan per tanggal cut-off meliputi Kas/Bank, Piutang pokok pinjaman, Simpanan anggota, Asuransi Sosial, Selisih Hasil Usaha tahun berjalan, serta Modal dan Laba/Rugi Ditahan.',
+                        'Laporan posisi keuangan per tanggal cut-off meliputi Kas/Bank, Pinjaman Beredar, Tabungan Anggota, Dana Sosial, Hutang, serta Modal, Simpanan Pokok, Simpanan Wajib, Dana Cadangan Ditahan, dan Selisih Hasil Usaha tahun berjalan.',
                         $gayaBaris,
                     );
 
@@ -306,7 +307,7 @@ class LaporanRegistry
                                         'baris' => [
                                             ['label' => 'Bank', 'nilai' => $bank],
                                             ['label' => 'Kas', 'nilai' => $kasKecil],
-                                            ['label' => 'Piutang', 'nilai' => $piutang],
+                                            ['label' => 'Pinjaman Beredar', 'nilai' => $piutang],
                                         ],
                                         'subtotal' => ['label' => 'Total Aktiva Lancar', 'nilai' => $aktivaLancar],
                                     ],
@@ -319,11 +320,8 @@ class LaporanRegistry
                                     [
                                         'judul' => 'Kewajiban Lancar',
                                         'baris' => [
-                                            ['label' => 'Simpanan Pokok', 'nilai' => $simpananPokok],
-                                            ['label' => 'Simpanan Wajib', 'nilai' => $simpananWajib],
                                             ['label' => 'Tabungan Anggota', 'nilai' => $tabunganAnggota],
-                                            ['label' => 'Asuransi Sosial', 'nilai' => $asuransiSosial],
-                                            ['label' => 'Selisih Hasil Usaha', 'nilai' => $shuNilai],
+                                            ['label' => 'Dana Sosial', 'nilai' => $danaSosial],
                                             ['label' => 'Hutang', 'nilai' => $hutang],
                                         ],
                                         'subtotal' => ['label' => 'Total Kewajiban', 'nilai' => $totalKewajiban],
@@ -332,7 +330,10 @@ class LaporanRegistry
                                         'judul' => 'Modal & Ekuitas',
                                         'baris' => [
                                             ['label' => 'Modal', 'nilai' => $modalTetap],
-                                            ['label' => 'Laba/Rugi Ditahan', 'nilai' => $labaRugiDitahan],
+                                            ['label' => 'Simpanan Pokok', 'nilai' => $simpananPokok],
+                                            ['label' => 'Simpanan Wajib', 'nilai' => $simpananWajib],
+                                            ['label' => 'Dana Cadangan Ditahan', 'nilai' => $danaCadanganDitahan],
+                                            ['label' => 'Selisih Hasil Usaha', 'nilai' => $shuNilai],
                                         ],
                                         'subtotal' => ['label' => 'Total Modal', 'nilai' => $totalModal],
                                     ],
@@ -1247,6 +1248,34 @@ class LaporanRegistry
         }
 
         return $total;
+    }
+
+    /**
+     * Kewajiban SHU anggota tahun buku sebelumnya yang sudah difinalisasi tetapi
+     * pada tanggal cut-off belum dicairkan maupun dikonversi ke tabungan.
+     */
+    private static function hutangShuAnggotaPerTanggal(Carbon $cutoff): float
+    {
+        if (! class_exists(ShuPeriode::class)) {
+            return 0.0;
+        }
+
+        $tgl = $cutoff->toDateString();
+
+        return round((float) (ShuDetail::query()
+            ->join('shu_periode', 'shu_periode.id', '=', 'shu_detail.shu_periode_id')
+            ->where('shu_periode.status', 'final')
+            ->where('shu_periode.tahun_buku', '<', $cutoff->year)
+            ->where('shu_detail.shu_bersih', '>', 0)
+            ->where(function ($q) use ($tgl, $cutoff) {
+                $q->where('shu_detail.status_bayar', 'belum')
+                    ->orWhereDate('shu_detail.tanggal_penyaluran', '>', $tgl)
+                    ->orWhere(function ($qq) use ($cutoff) {
+                        $qq->whereNull('shu_detail.tanggal_penyaluran')
+                            ->where('shu_detail.dibayar_pada', '>', $cutoff);
+                    });
+            })
+            ->sum('shu_detail.shu_bersih') ?? 0), 2);
     }
 
     /**
