@@ -24,6 +24,7 @@ use App\Services\Gate\GateClient;
 use App\Services\Gate\SinkronisasiAnggotaService;
 use App\Services\Gate\SinkronisasiMasterService;
 use App\Services\Wa\Gateway\WaGateway;
+use App\Support\AuditCatalog;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
@@ -59,6 +60,8 @@ class PengaturanController extends Controller
     ];
 
     private const PANEL_DIPERBOLEHKAN = ['kelola-pengguna', 'kelola-role'];
+
+    private const MAX_AUDIT_EXPORT_ROWS = 25000;
 
     public function __construct(private WaGateway $wa) {}
 
@@ -164,64 +167,76 @@ class PengaturanController extends Controller
         // Audit log (hanya diambil saat tab audit aktif)
         $auditLogs = null;
         $statAudit = null;
-        $daftarUserAudit = [];
-        $daftarKategoriAudit = [];
-        $daftarAksiAudit = [];
+        $filterAudit = [];
 
         if ($tabAktif === 'audit') {
-            $filters = $request->only(['search', 'user_id', 'kategori', 'aksi', 'date_from', 'date_to']);
-            $queryAudit = AuditLog::with('user')->filter($filters)->latest();
+            $filters = $this->normalisasiFilterAudit($request);
+            $filterAudit = $filters;
+            $filtersTanpaTingkat = array_merge($filters, ['tingkat' => '']);
 
-            // Statistik ringkasan untuk monitoring audit
-            $totalSemua = AuditLog::count();
-            $totalFiltered = (clone $queryAudit)->count();
-            $totalAktor = AuditLog::whereNotNull('user_id')->distinct('user_id')->count('user_id');
-            $aksiKritis = (clone $queryAudit)->where(function ($q) {
-                $q->where('aksi', 'like', '%_tolak%')
-                    ->orWhere('aksi', 'like', '%_setujui%')
-                    ->orWhere('aksi', 'like', '%_cair%')
-                    ->orWhere('aksi', 'like', 'hapus_%')
-                    ->orWhere('aksi', 'like', '%_resign%');
-            })->count();
+            $aksiKritis = AuditCatalog::aksiByTingkat('kritis');
+            $aksiPeringatan = AuditCatalog::aksiByTingkat('peringatan');
+            $kritisPlaceholders = ! empty($aksiKritis) ? implode(',', array_fill(0, count($aksiKritis), '?')) : 'NULL';
+            $peringatanPlaceholders = ! empty($aksiPeringatan) ? implode(',', array_fill(0, count($aksiPeringatan), '?')) : 'NULL';
+
+            // 1 query agregat tunggal untuk statistik sesuai basis filter (tanpa menduplikasi COUNT/DISTINCT)
+            $agregat = AuditLog::query()
+                ->filter($filtersTanpaTingkat)
+                ->selectRaw(
+                    "COUNT(*) as total_basis,
+                     COALESCE(SUM(CASE WHEN aksi IN ({$kritisPlaceholders}) THEN 1 ELSE 0 END), 0) as aksi_kritis,
+                     COALESCE(SUM(CASE WHEN aksi IN ({$peringatanPlaceholders}) THEN 1 ELSE 0 END), 0) as aksi_peringatan,
+                     COUNT(DISTINCT user_id) as total_aktor",
+                    array_merge($aksiKritis, $aksiPeringatan)
+                )
+                ->first();
+
+            $aksiMigrasi = AuditCatalog::aksiMigrasi();
+            $totalMigrasi = ! empty($aksiMigrasi) ? AuditLog::whereIn('aksi', $aksiMigrasi)->count() : 0;
+
+            $auditLogs = AuditLog::with('user:id,name,no_karyawan')
+                ->filter($filters)
+                ->latest('created_at')
+                ->latest('id')
+                ->paginate($filters['per_page'])
+                ->withQueryString()
+                ->through(function (AuditLog $log) {
+                    $meta = AuditCatalog::info($log->aksi);
+
+                    return [
+                        'id' => $log->id,
+                        'aksi' => $log->aksi,
+                        'aksi_label' => $meta['label'],
+                        'kategori' => $meta['kategori'],
+                        'kategori_label' => $meta['kategori_label'],
+                        'tingkat' => $meta['tingkat'],
+                        'tingkat_label' => $meta['tingkat_label'],
+                        'keterangan' => $log->keterangan,
+                        'data_lama' => $log->data_lama,
+                        'data_baru' => $log->data_baru,
+                        'has_diff' => ! empty($log->data_lama) || ! empty($log->data_baru),
+                        'ip_address' => $log->ip_address,
+                        'user_agent' => $log->user_agent,
+                        'user' => $log->user ? [
+                            'id' => $log->user->id,
+                            'name' => $log->user->name,
+                            'no_karyawan' => $log->user->no_karyawan,
+                        ] : null,
+                        'created_at' => $log->created_at?->copy()->locale('id')->translatedFormat('d M Y H:i:s'),
+                        'created_at_iso' => $log->created_at?->toIso8601String(),
+                        'created_at_tanggal' => $log->created_at?->copy()->locale('id')->translatedFormat('d M Y'),
+                        'created_at_jam' => $log->created_at?->format('H:i:s'),
+                    ];
+                });
 
             $statAudit = [
-                'total_semua' => $totalSemua,
-                'total_filtered' => $totalFiltered,
-                'total_aktor' => $totalAktor,
-                'aksi_kritis' => $aksiKritis,
+                'total_semua' => (int) ($agregat->total_basis ?? 0),
+                'total_filtered' => $auditLogs->total(),
+                'total_aktor' => (int) ($agregat->total_aktor ?? 0),
+                'aksi_kritis' => (int) ($agregat->aksi_kritis ?? 0),
+                'aksi_peringatan' => (int) ($agregat->aksi_peringatan ?? 0),
+                'total_migrasi' => $totalMigrasi,
             ];
-
-            // Daftar user yang pernah tercatat di audit log
-            $userIds = AuditLog::whereNotNull('user_id')->distinct()->pluck('user_id');
-            $daftarUserAudit = User::whereIn('id', $userIds)
-                ->orderBy('name')
-                ->get(['id', 'name', 'no_karyawan'])
-                ->map(fn ($u) => [
-                    'id' => $u->id,
-                    'name' => $u->name,
-                    'no_karyawan' => $u->no_karyawan,
-                ]);
-
-            $daftarKategoriAudit = AuditLog::daftarKategori();
-            $daftarAksiAudit = AuditLog::distinct()->pluck('aksi')->sort()->values();
-
-            $auditLogs = $queryAudit->paginate(20)
-                ->withQueryString()
-                ->through(fn ($log) => [
-                    'id' => $log->id,
-                    'aksi' => $log->aksi,
-                    'keterangan' => $log->keterangan,
-                    'data_lama' => $log->data_lama,
-                    'data_baru' => $log->data_baru,
-                    'ip_address' => $log->ip_address,
-                    'user_agent' => $log->user_agent,
-                    'user' => $log->user ? [
-                        'id' => $log->user->id,
-                        'name' => $log->user->name,
-                        'no_karyawan' => $log->user->no_karyawan,
-                    ] : null,
-                    'created_at' => $log->created_at->format('d M Y H:i:s'),
-                ]);
         }
 
         return Inertia::render('Pengaturan/Index', [
@@ -277,10 +292,22 @@ class PengaturanController extends Controller
                 : [],
             'auditLogs' => $auditLogs,
             'statAudit' => $statAudit,
-            'daftarUserAudit' => $daftarUserAudit,
-            'daftarKategoriAudit' => $daftarKategoriAudit,
-            'daftarAksiAudit' => $daftarAksiAudit,
-            'filterAudit' => $request->only(['search', 'user_id', 'kategori', 'aksi', 'date_from', 'date_to']),
+            // Evaluasi lazy via Closure agar partial reload (only: auditLogs/statAudit/filterAudit) tidak query ulang daftar user & katalog
+            'daftarUserAudit' => $tabAktif === 'audit' ? fn () => User::whereIn(
+                'id',
+                AuditLog::whereNotNull('user_id')->distinct()->select('user_id')
+            )
+                ->orderBy('name')
+                ->get(['id', 'name', 'no_karyawan'])
+                ->map(fn ($u) => [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'no_karyawan' => $u->no_karyawan,
+                ])
+                ->values() : [],
+            'daftarKategoriAudit' => $tabAktif === 'audit' ? fn () => AuditCatalog::daftarKategori(true) : [],
+            'daftarAksiAudit' => $tabAktif === 'audit' ? fn () => array_keys(AuditCatalog::semuaAksi()) : [],
+            'filterAudit' => $filterAudit,
         ]);
     }
 
@@ -757,11 +784,55 @@ class PengaturanController extends Controller
      */
     public function exportAudit(Request $request)
     {
-        $filters = $request->only(['search', 'user_id', 'kategori', 'aksi', 'date_from', 'date_to']);
-        $query = AuditLog::with('user:id,name,no_karyawan')->filter($filters)->latest();
+        $filters = $this->normalisasiFilterAudit($request);
+        $query = AuditLog::with('user:id,name,no_karyawan')
+            ->filter($filters)
+            ->latest('created_at')
+            ->latest('id');
+
+        if ((clone $query)->count() > self::MAX_AUDIT_EXPORT_ROWS) {
+            return response()->json([
+                'message' => 'Jumlah data melebihi batas ekspor ('.number_format(self::MAX_AUDIT_EXPORT_ROWS, 0, ',', '.').' baris). Silakan persempit rentang tanggal atau filter modul.',
+            ], 422);
+        }
 
         $namaFile = 'Audit_Log_Koperasi_'.now()->format('Ymd_His').'.xlsx';
 
         return (new AuditLogExport($query))->download($namaFile);
+    }
+
+    private function normalisasiFilterAudit(Request $request): array
+    {
+        $perPage = (int) $request->input('per_page', 20);
+        if (! in_array($perPage, [20, 50, 100], true)) {
+            $perPage = 20;
+        }
+
+        $tingkat = (string) $request->input('tingkat', '');
+        if (! in_array($tingkat, ['kritis', 'peringatan', 'normal'], true)) {
+            $tingkat = '';
+        }
+
+        $dateFrom = (string) $request->input('date_from', '');
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+            $dateFrom = '';
+        }
+
+        $dateTo = (string) $request->input('date_to', '');
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+            $dateTo = '';
+        }
+
+        return [
+            'search' => trim((string) $request->input('search', '')),
+            'user_id' => (string) $request->input('user_id', ''),
+            'kategori' => (string) $request->input('kategori', ''),
+            'tingkat' => $tingkat,
+            'aksi' => (string) $request->input('aksi', ''),
+            'date_from' => $dateFrom,
+            'date_to' => $dateTo,
+            'sertakan_migrasi' => filter_var($request->input('sertakan_migrasi', false), FILTER_VALIDATE_BOOLEAN),
+            'per_page' => $perPage,
+        ];
     }
 }

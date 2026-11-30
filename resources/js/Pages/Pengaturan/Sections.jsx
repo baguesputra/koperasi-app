@@ -15,7 +15,7 @@ export const SECTIONS = [
             { key: 'wa', label: 'WhatsApp', desc: 'Koneksi perangkat & riwayat pesan', icon: QrCode },
             { key: 'akses', label: 'Akses', desc: 'Pengguna, role, dan hak akses', icon: UserCog },
             { key: 'organisasi', label: 'Organisasi GATE', desc: 'Master & sinkron karyawan', icon: RefreshCw },
-            { key: 'audit', label: 'Audit Log', desc: 'Jejak aktivitas sistem', icon: Activity },
+            { key: 'audit', label: 'Audit Log', desc: 'Pantau aktivitas sistem, persetujuan keuangan, & rekam jejak forensik', icon: Activity },
         ],
     },
 ];

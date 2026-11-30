@@ -3,6 +3,7 @@
 namespace App\Exports\Sheets;
 
 use App\Models\AuditLog;
+use App\Support\AuditCatalog;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\FromCollection;
@@ -22,8 +23,8 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
 
     private int $rowNumber = 0;
 
-    /** @var array<string, string> */
-    private array $kategoriCache = [];
+    /** @var array<string, array{aksi: string, label: string, kategori: string, kategori_label: string, tingkat: string, tingkat_label: string}> */
+    private array $infoCache = [];
 
     public function __construct(
         private string $title,
@@ -46,6 +47,7 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
         return [
             'No',
             'Waktu (WITA)',
+            'Tingkat',
             'Nama Aktor',
             'No. Karyawan',
             'IP Address',
@@ -66,7 +68,7 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
 
         $aktorNama = $row->user ? $row->user->name : 'Sistem Otomatis';
         $noKaryawan = $row->user?->no_karyawan ?? '-';
-        $kategori = $this->kategoriCache[$row->aksi] ??= AuditLog::labelKategori($row->aksi);
+        $info = $this->infoCache[$row->aksi] ??= AuditCatalog::info($row->aksi);
 
         // Format perubahan diff menjadi teks terstruktur yang mudah dibaca di Excel
         $perubahan = [];
@@ -90,15 +92,32 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
         return [
             $this->rowNumber,
             $row->created_at ? $row->created_at->format('Y-m-d H:i:s') : '-',
-            $aktorNama,
-            $noKaryawan,
+            $info['tingkat_label'],
+            self::amankanTeksExcel($aktorNama),
+            self::amankanTeksExcel($noKaryawan),
             $row->ip_address ?? '-',
-            $kategori,
-            $row->aksi,
-            $row->keterangan,
-            $teksPerubahan,
-            $row->user_agent ?? '-',
+            $info['kategori_label'],
+            "{$info['label']} ({$row->aksi})",
+            self::amankanTeksExcel($row->keterangan),
+            self::amankanTeksExcel($teksPerubahan),
+            self::amankanTeksExcel($row->user_agent ?? '-'),
         ];
+    }
+
+    /**
+     * Cegah Excel formula injection pada sel teks bebas.
+     */
+    public static function amankanTeksExcel(?string $teks): string
+    {
+        if ($teks === null || $teks === '' || $teks === '-') {
+            return $teks ?? '-';
+        }
+
+        if (strpbrk($teks[0], "=+-@\t\r") !== false) {
+            return "'".$teks;
+        }
+
+        return $teks;
     }
 
     public function columnWidths(): array
@@ -106,14 +125,15 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
         return [
             'A' => 6,   // No
             'B' => 20,  // Waktu
-            'C' => 24,  // Nama Aktor
-            'D' => 16,  // No Karyawan
-            'E' => 18,  // IP Address
-            'F' => 18,  // Modul
-            'G' => 28,  // Aksi
-            'H' => 45,  // Keterangan
-            'I' => 40,  // Perubahan
-            'J' => 30,  // User Agent
+            'C' => 13,  // Tingkat
+            'D' => 24,  // Nama Aktor
+            'E' => 15,  // No Karyawan
+            'F' => 16,  // IP Address
+            'G' => 20,  // Modul
+            'H' => 34,  // Aksi
+            'I' => 45,  // Keterangan
+            'J' => 42,  // Perubahan
+            'K' => 30,  // User Agent
         ];
     }
 
@@ -122,7 +142,7 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
         $lastRow = max(1, $this->logs->count() + 1);
 
         // Header Style (Baris 1)
-        $sheet->getStyle('A1:J1')->applyFromArray([
+        $sheet->getStyle('A1:K1')->applyFromArray([
             'font' => [
                 'bold' => true,
                 'color' => ['rgb' => 'FFFFFF'],
@@ -130,7 +150,7 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
             ],
             'fill' => [
                 'fillType' => Fill::FILL_SOLID,
-                'startColor' => ['rgb' => '0F766E'], // Teal Dark Koperasi
+                'startColor' => ['rgb' => '0F1E36'],
             ],
             'alignment' => [
                 'horizontal' => Alignment::HORIZONTAL_CENTER,
@@ -143,7 +163,7 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
 
         // Per-cell border & horizontal alignment di-apply hanya untuk sheet <= 1000 baris agar dataset besar tidak bottleneck di PhpSpreadsheet
         if ($lastRow > 1 && $this->logs->count() <= self::MAX_ROW_DETAIL_STYLES) {
-            $sheet->getStyle("A2:J{$lastRow}")->applyFromArray([
+            $sheet->getStyle("A2:K{$lastRow}")->applyFromArray([
                 'font' => ['size' => 9],
                 'alignment' => [
                     'vertical' => Alignment::VERTICAL_TOP,
@@ -157,11 +177,8 @@ class AuditLogSheet implements Export, FromCollection, WithColumnWidths, WithHea
                 ],
             ]);
 
-            // Alignment spesifik
-            $sheet->getStyle("A2:A{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("B2:B{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("D2:E{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle("F2:F{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("A2:C{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $sheet->getStyle("E2:G{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         }
 
         return [];

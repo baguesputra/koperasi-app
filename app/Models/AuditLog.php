@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\AuditCatalog;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -144,22 +146,9 @@ class AuditLog extends Model
     /**
      * Daftar grup kategori audit log.
      */
-    public static function daftarKategori(): array
+    public static function daftarKategori(bool $sertakanMigrasi = true): array
     {
-        return [
-            'pinjaman' => 'Pinjaman',
-            'percepatan' => 'Perubahan Tenor',
-            'simpanan' => 'Simpanan',
-            'tabungan' => 'Tabungan Anggota',
-            'angsuran' => 'Angsuran',
-            'limit' => 'Limit Pinjaman',
-            'keuangan' => 'Keuangan & Pengeluaran',
-            'anggota' => 'Anggota & Aktivasi',
-            'pengguna' => 'Manajemen Pengguna',
-            'role' => 'Hak Akses & Role',
-            'pengaturan' => 'Pengaturan Sistem',
-            'auth' => 'Autentikasi & Gate',
-        ];
+        return AuditCatalog::daftarKategori($sertakanMigrasi);
     }
 
     /**
@@ -167,44 +156,7 @@ class AuditLog extends Model
      */
     public static function kategoriAksi(string $aksi): string
     {
-        if (str_starts_with($aksi, 'pinjaman_')) {
-            return 'pinjaman';
-        }
-        if (str_starts_with($aksi, 'percepatan_')) {
-            return 'percepatan';
-        }
-        if (str_starts_with($aksi, 'simpanan_')) {
-            return 'simpanan';
-        }
-        if (str_starts_with($aksi, 'tabungan_')) {
-            return 'tabungan';
-        }
-        if (str_starts_with($aksi, 'angsuran_')) {
-            return 'angsuran';
-        }
-        if (str_contains($aksi, 'limit') || $aksi === 'setujui_pengajuan_limit') {
-            return 'limit';
-        }
-        if (str_starts_with($aksi, 'pengeluaran_') || $aksi === 'penuhi_pagu_kas_kecil' || $aksi === 'pinjaman_talangan_kembali') {
-            return 'keuangan';
-        }
-        if (str_starts_with($aksi, 'aktivasi_') || str_starts_with($aksi, 'anggota_') || str_contains($aksi, 'resign')) {
-            return 'anggota';
-        }
-        if (str_ends_with($aksi, '_pengguna')) {
-            return 'pengguna';
-        }
-        if (str_ends_with($aksi, '_role')) {
-            return 'role';
-        }
-        if (str_starts_with($aksi, 'update_') || str_starts_with($aksi, 'tambah_') || str_starts_with($aksi, 'hapus_')) {
-            return 'pengaturan';
-        }
-        if (str_starts_with($aksi, 'sso_') || str_starts_with($aksi, 'sinkron_') || str_starts_with($aksi, 'migrasi_')) {
-            return 'auth';
-        }
-
-        return 'pengaturan';
+        return AuditCatalog::kategoriAksi($aksi);
     }
 
     /**
@@ -212,82 +164,122 @@ class AuditLog extends Model
      */
     public static function labelKategori(string $aksi): string
     {
-        $kat = self::kategoriAksi($aksi);
-        $daftar = self::daftarKategori();
-
-        return $daftar[$kat] ?? ucfirst($kat);
+        return AuditCatalog::labelKategori($aksi);
     }
 
     /**
-     * Scope filter pencarian audit log.
+     * Scope filter pencarian audit log dengan pemanfaatan indeks B-Tree optimal.
      */
     public function scopeFilter(Builder $query, array $filters): Builder
     {
-        // 1. Pencarian bebas (aksi, keterangan, ip_address, nama user, no_karyawan)
+        $sertakanMigrasi = filter_var($filters['sertakan_migrasi'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $kategoriDiminta = (string) ($filters['kategori'] ?? '');
+        $aksiDiminta = (string) ($filters['aksi'] ?? '');
+
+        // 0. Kecualikan log migrasi secara default (kecuali toggle aktif atau user memilih kategori/aksi migrasi)
+        if (! $sertakanMigrasi
+            && $kategoriDiminta !== 'migrasi'
+            && ($aksiDiminta === '' || ! AuditCatalog::isMigrasi($aksiDiminta))
+        ) {
+            $aksiMigrasi = AuditCatalog::aksiMigrasi();
+            if (! empty($aksiMigrasi)) {
+                $query->whereNotIn('aksi', $aksiMigrasi);
+            }
+        }
+
+        // 1. Pencarian bebas (aksi, label manusiawi, keterangan, ip_address, nama user, no_karyawan)
         if (! empty($filters['search'])) {
-            $search = $filters['search'];
-            $query->where(function (Builder $q) use ($search) {
-                $q->where('aksi', 'like', "%{$search}%")
-                    ->orWhere('keterangan', 'like', "%{$search}%")
-                    ->orWhere('ip_address', 'like', "%{$search}%")
-                    ->orWhereHas('user', function (Builder $qu) use ($search) {
+            $search = trim((string) $filters['search']);
+            if ($search !== '') {
+                $aksiCocok = AuditCatalog::cariAksiByLabel($search);
+
+                $query->where(function (Builder $q) use ($search, $aksiCocok) {
+                    $q->where('aksi', 'like', "%{$search}%")
+                        ->orWhere('keterangan', 'like', "%{$search}%")
+                        ->orWhere('ip_address', 'like', "%{$search}%");
+
+                    if (! empty($aksiCocok)) {
+                        $q->orWhereIn('aksi', $aksiCocok);
+                    }
+
+                    $q->orWhereHas('user', function (Builder $qu) use ($search) {
                         $qu->where('name', 'like', "%{$search}%")
                             ->orWhere('no_karyawan', 'like', "%{$search}%");
                     });
-            });
+                });
+            }
         }
 
         // 2. Filter User / Aktor
         if (isset($filters['user_id']) && $filters['user_id'] !== '' && $filters['user_id'] !== null) {
             if ($filters['user_id'] === 'system') {
                 $query->whereNull('user_id');
-            } else {
+            } elseif (is_numeric($filters['user_id'])) {
                 $query->where('user_id', (int) $filters['user_id']);
             }
         }
 
-        // 3. Filter Kategori Modul
-        if (! empty($filters['kategori'])) {
-            $kategori = $filters['kategori'];
-            $query->where(function (Builder $q) use ($kategori) {
-                match ($kategori) {
-                    'pinjaman' => $q->where('aksi', 'like', 'pinjaman_%'),
-                    'percepatan' => $q->where('aksi', 'like', 'percepatan_%'),
-                    'simpanan' => $q->where('aksi', 'like', 'simpanan_%'),
-                    'tabungan' => $q->where('aksi', 'like', 'tabungan_%'),
-                    'angsuran' => $q->where('aksi', 'like', 'angsuran_%'),
-                    'limit' => $q->where('aksi', 'like', '%limit%')->orWhere('aksi', 'setujui_pengajuan_limit'),
-                    'keuangan' => $q->where('aksi', 'like', 'pengeluaran_%')
-                        ->orWhereIn('aksi', ['penuhi_pagu_kas_kecil', 'pinjaman_talangan_kembali']),
-                    'anggota' => $q->where('aksi', 'like', 'aktivasi_%')
-                        ->orWhere('aksi', 'like', 'anggota_%')
-                        ->orWhere('aksi', 'like', '%resign%'),
-                    'pengguna' => $q->where('aksi', 'like', '%_pengguna'),
-                    'role' => $q->where('aksi', 'like', '%_role'),
-                    'pengaturan' => $q->where('aksi', 'like', 'update_%')
-                        ->orWhere('aksi', 'like', 'tambah_%')
-                        ->orWhere('aksi', 'like', 'hapus_%'),
-                    'auth' => $q->where('aksi', 'like', 'sso_%')
-                        ->orWhere('aksi', 'like', 'sinkron_%')
-                        ->orWhere('aksi', 'like', 'migrasi_%'),
-                    default => null,
-                };
-            });
+        // 3. Filter Kategori Modul (memakai daftar aksi eksak agar menggunakan indeks idx_audit_aksi_created)
+        if ($kategoriDiminta !== '') {
+            $daftarAksiKategori = AuditCatalog::aksiByKategori($kategoriDiminta);
+            if (! empty($daftarAksiKategori)) {
+                $query->whereIn('aksi', $daftarAksiKategori);
+            }
         }
 
-        // 4. Filter Aksi Spesifik
-        if (! empty($filters['aksi'])) {
-            $query->where('aksi', $filters['aksi']);
+        // 4. Filter Tingkat Keparahan (Kritis / Peringatan / Normal)
+        $tingkat = (string) ($filters['tingkat'] ?? '');
+        if ($tingkat !== '') {
+            if (in_array($tingkat, ['kritis', 'peringatan'], true)) {
+                $daftarTingkat = AuditCatalog::aksiByTingkat($tingkat);
+                if (! empty($daftarTingkat)) {
+                    $query->whereIn('aksi', $daftarTingkat);
+                }
+            } elseif ($tingkat === 'normal') {
+                $bukanNormal = array_merge(
+                    AuditCatalog::aksiByTingkat('kritis'),
+                    AuditCatalog::aksiByTingkat('peringatan')
+                );
+                if (! empty($bukanNormal)) {
+                    $query->whereNotIn('aksi', $bukanNormal);
+                }
+            }
         }
 
-        // 5. Filter Rentang Tanggal
-        if (! empty($filters['date_from'])) {
-            $query->whereDate('created_at', '>=', $filters['date_from']);
+        // 5. Filter Aksi Spesifik
+        if ($aksiDiminta !== '') {
+            $query->where('aksi', $aksiDiminta);
         }
-        if (! empty($filters['date_to'])) {
-            $query->whereDate('created_at', '<=', $filters['date_to']);
+
+        // 6. Filter Rentang Tanggal (range timestamp agar B-Tree idx_audit_created terpakai, bukan whereDate)
+        $dari = self::parseTanggalFilter($filters['date_from'] ?? null);
+        if ($dari !== null) {
+            $query->where('created_at', '>=', $dari->copy()->startOfDay());
+        }
+
+        $sampai = self::parseTanggalFilter($filters['date_to'] ?? null);
+        if ($sampai !== null) {
+            $query->where('created_at', '<', $sampai->copy()->addDay()->startOfDay());
         }
 
         return $query;
+    }
+
+    private static function parseTanggalFilter(mixed $nilai): ?Carbon
+    {
+        if (! is_string($nilai)) {
+            return null;
+        }
+
+        $trimmed = trim($nilai);
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
+            return null;
+        }
+
+        try {
+            return Carbon::createFromFormat('!Y-m-d', $trimmed);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

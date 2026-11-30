@@ -1,75 +1,37 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
 import useDebouncedValue from '@/Utils/useDebouncedValue';
 import {
     Activity,
+    AlertTriangle,
+    Calendar,
+    Check,
     ChevronDown,
-    ChevronRight,
-    Search,
-    RotateCcw,
     ChevronLeft,
-    FileSpreadsheet,
+    ChevronRight,
+    Database,
     Globe,
-    ShieldAlert,
-    Users,
-    Laptop,
-    Filter,
     Loader2,
+    RotateCcw,
+    Search,
+    ShieldAlert,
+    UserCheck,
+    Users,
+    X,
 } from 'lucide-react';
 import Button from '@/Components/ui/Button';
+import { ExcelIcon } from '@/Components/ui/ExportIcons';
+import { UnifiedLedgerStrip } from '@/Components/ui/SummaryLayout';
 import { infoAksi, inisialNama, waktuRelatif } from '@/Utils/auditActions';
+import AuditDetailDrawer from './AuditDetailDrawer';
 
 const fokusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green/40';
 
-function DataDiff({ dataLama, dataBaru }) {
-    const punya = (obj) => obj && Object.keys(obj).length > 0;
-
-    if (!punya(dataLama) && !punya(dataBaru)) return null;
-
-    const semuaKunci = [...new Set([...Object.keys(dataLama ?? {}), ...Object.keys(dataBaru ?? {})])];
-
-    return (
-        <div className="overflow-hidden rounded-xl border border-slate-200/80 shadow-xs bg-white">
-            <table className="w-full text-xs">
-                <thead>
-                    <tr className="bg-[#F8FAFC] text-left text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200/80">
-                        <th className="py-2.5 px-3.5 w-1/4">Field / Properti</th>
-                        <th className="py-2.5 px-3.5 w-3/8 text-rose-700 bg-rose-50/60">Sebelum</th>
-                        <th className="py-2.5 px-3.5 w-3/8 text-brand-green-dark bg-emerald-50/60">Sesudah</th>
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                    {semuaKunci.map((kunci) => {
-                        const lama = dataLama?.[kunci];
-                        const baru = dataBaru?.[kunci];
-                        const berubah = JSON.stringify(lama) !== JSON.stringify(baru);
-
-                        if (!berubah && punya(dataLama) && punya(dataBaru)) return null;
-
-                        return (
-                            <tr key={kunci} className={berubah ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-[#F2FBF5]'}>
-                                <td className="py-2 px-3.5 font-mono text-slate-600 font-medium break-all">{kunci}</td>
-                                <td className="py-2 px-3.5 text-slate-500 break-all line-through decoration-red-300 bg-red-50/20">
-                                    {formatNilai(lama)}
-                                </td>
-                                <td className="py-2 px-3.5 text-slate-800 font-medium break-all bg-emerald-50/20">
-                                    {formatNilai(baru)}
-                                </td>
-                            </tr>
-                        );
-                    })}
-                </tbody>
-            </table>
-        </div>
-    );
-}
-
-function formatNilai(nilai) {
-    if (nilai === null || nilai === undefined) return '—';
-    if (typeof nilai === 'object') return JSON.stringify(nilai, null, 2);
-    if (typeof nilai === 'boolean') return nilai ? 'true' : 'false';
-    if (nilai === '') return '(kosong)';
-    return String(nilai);
+function toYmd(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
 }
 
 export default function TabAuditLog({
@@ -82,13 +44,28 @@ export default function TabAuditLog({
     const [search, setSearch] = useState(filterAudit?.search ?? '');
     const [userId, setUserId] = useState(filterAudit?.user_id ?? '');
     const [kategori, setKategori] = useState(filterAudit?.kategori ?? '');
+    const [tingkat, setTingkat] = useState(filterAudit?.tingkat ?? '');
     const [dateFrom, setDateFrom] = useState(filterAudit?.date_from ?? '');
     const [dateTo, setDateTo] = useState(filterAudit?.date_to ?? '');
-    const [expandedId, setExpandedId] = useState(null);
+    const [sertakanMigrasi, setSertakanMigrasi] = useState(Boolean(filterAudit?.sertakan_migrasi));
+    const [perPage, setPerPage] = useState(Number(filterAudit?.per_page ?? 20));
+
+    const [selectedLog, setSelectedLog] = useState(null);
+    const [loading, setLoading] = useState(false);
     const [exporting, setExporting] = useState(false);
     const [exportError, setExportError] = useState('');
 
-    const cariDebounced = useDebouncedValue(search);
+    // Popover Aktor (searchable) & Popover Periode
+    const [aktorOpen, setAktorOpen] = useState(false);
+    const [aktorCari, setAktorCari] = useState('');
+    const [periodeOpen, setPeriodeOpen] = useState(false);
+    const [draftFrom, setDraftFrom] = useState(dateFrom);
+    const [draftTo, setDraftTo] = useState(dateTo);
+
+    const aktorRef = useRef(null);
+    const periodeRef = useRef(null);
+
+    const cariDebounced = useDebouncedValue(search, 300);
     const pertama = useRef(true);
 
     useEffect(() => {
@@ -106,18 +83,52 @@ export default function TabAuditLog({
         setSearch(filterAudit?.search ?? '');
         setUserId(filterAudit?.user_id ?? '');
         setKategori(filterAudit?.kategori ?? '');
+        setTingkat(filterAudit?.tingkat ?? '');
         setDateFrom(filterAudit?.date_from ?? '');
         setDateTo(filterAudit?.date_to ?? '');
+        setDraftFrom(filterAudit?.date_from ?? '');
+        setDraftTo(filterAudit?.date_to ?? '');
+        setSertakanMigrasi(Boolean(filterAudit?.sertakan_migrasi));
+        setPerPage(Number(filterAudit?.per_page ?? 20));
     }, [filterAudit]);
 
-    function terapkanFilter(overrides = {}) {
+    useEffect(() => {
+        function handleClickOutside(e) {
+            if (aktorRef.current && !aktorRef.current.contains(e.target)) {
+                setAktorOpen(false);
+            }
+            if (periodeRef.current && !periodeRef.current.contains(e.target)) {
+                setPeriodeOpen(false);
+            }
+        }
+        function handleKeyDown(e) {
+            if (e.key === 'Escape') {
+                setAktorOpen(false);
+                setPeriodeOpen(false);
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, []);
+
+    function buildParams(overrides = {}) {
+        const mig = overrides.sertakan_migrasi !== undefined ? overrides.sertakan_migrasi : sertakanMigrasi;
+        const pp = overrides.per_page !== undefined ? Number(overrides.per_page) : perPage;
+
         const params = {
             tab: 'audit',
             search: overrides.search !== undefined ? overrides.search : (cariDebounced ?? ''),
             user_id: overrides.user_id !== undefined ? overrides.user_id : userId,
             kategori: overrides.kategori !== undefined ? overrides.kategori : kategori,
+            tingkat: overrides.tingkat !== undefined ? overrides.tingkat : tingkat,
             date_from: overrides.date_from !== undefined ? overrides.date_from : dateFrom,
             date_to: overrides.date_to !== undefined ? overrides.date_to : dateTo,
+            sertakan_migrasi: mig ? '1' : undefined,
+            per_page: pp !== 20 ? String(pp) : undefined,
         };
 
         Object.keys(params).forEach((k) => {
@@ -126,16 +137,94 @@ export default function TabAuditLog({
             }
         });
 
-        router.get(route('pengaturan.index'), params, { preserveState: true, replace: true });
+        return params;
+    }
+
+    function terapkanFilter(overrides = {}) {
+        const params = buildParams(overrides);
+        router.get(route('pengaturan.index'), params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+            only: ['auditLogs', 'statAudit', 'filterAudit'],
+            onStart: () => setLoading(true),
+            onFinish: () => setLoading(false),
+        });
     }
 
     function reset() {
         setSearch('');
         setUserId('');
         setKategori('');
+        setTingkat('');
         setDateFrom('');
         setDateTo('');
-        router.get(route('pengaturan.index'), { tab: 'audit' }, { preserveState: true, replace: true });
+        setDraftFrom('');
+        setDraftTo('');
+        setSertakanMigrasi(false);
+        setPerPage(20);
+        router.get(
+            route('pengaturan.index'),
+            { tab: 'audit' },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+                only: ['auditLogs', 'statAudit', 'filterAudit'],
+                onStart: () => setLoading(true),
+                onFinish: () => setLoading(false),
+            }
+        );
+    }
+
+    function pilihPresetPeriode(jenis) {
+        const now = new Date();
+        let from = '';
+        let to = toYmd(now);
+
+        if (jenis === 'hari-ini') {
+            from = to;
+        } else if (jenis === '7-hari') {
+            const d = new Date(now);
+            d.setDate(d.getDate() - 6);
+            from = toYmd(d);
+        } else if (jenis === '30-hari') {
+            const d = new Date(now);
+            d.setDate(d.getDate() - 29);
+            from = toYmd(d);
+        } else if (jenis === 'bulan-ini') {
+            from = toYmd(new Date(now.getFullYear(), now.getMonth(), 1));
+        }
+
+        setDateFrom(from);
+        setDateTo(to);
+        setDraftFrom(from);
+        setDraftTo(to);
+        setPeriodeOpen(false);
+        terapkanFilter({ date_from: from, date_to: to });
+    }
+
+    function terapkanPeriodeKustom() {
+        let from = draftFrom;
+        let to = draftTo;
+        if (from && to && from > to) {
+            [from, to] = [to, from];
+        }
+        setDateFrom(from);
+        setDateTo(to);
+        setDraftFrom(from);
+        setDraftTo(to);
+        setPeriodeOpen(false);
+        terapkanFilter({ date_from: from, date_to: to });
+    }
+
+    function resetPeriode() {
+        setDateFrom('');
+        setDateTo('');
+        setDraftFrom('');
+        setDraftTo('');
+        setPeriodeOpen(false);
+        terapkanFilter({ date_from: '', date_to: '' });
     }
 
     async function exportExcel() {
@@ -145,8 +234,10 @@ export default function TabAuditLog({
         if (search) params.append('search', search);
         if (userId) params.append('user_id', userId);
         if (kategori) params.append('kategori', kategori);
+        if (tingkat) params.append('tingkat', tingkat);
         if (dateFrom) params.append('date_from', dateFrom);
         if (dateTo) params.append('date_to', dateTo);
+        if (sertakanMigrasi) params.append('sertakan_migrasi', '1');
 
         const url = route('pengaturan.audit.export') + (params.toString() ? `?${params.toString()}` : '');
 
@@ -156,14 +247,19 @@ export default function TabAuditLog({
         try {
             const res = await fetch(url, { credentials: 'same-origin' });
 
-            // Jika sesi konfirmasi PIN / login habis, arahkan ke halaman konfirmasi
             if (res.redirected) {
                 window.location.href = res.url;
                 return;
             }
 
             if (!res.ok) {
-                throw new Error(`Server mengembalikan status ${res.status}`);
+                let errMsg = `Server mengembalikan status ${res.status}`;
+                const ct = res.headers.get('content-type') || '';
+                if (ct.includes('application/json')) {
+                    const body = await res.json().catch(() => null);
+                    if (body?.message) errMsg = body.message;
+                }
+                throw new Error(errMsg);
             }
 
             const contentType = res.headers.get('content-type') || '';
@@ -185,7 +281,7 @@ export default function TabAuditLog({
             a.remove();
             window.URL.revokeObjectURL(blobUrl);
         } catch (err) {
-            setExportError('Gagal mengunduh Excel audit log. Silakan coba lagi atau persempit rentang tanggal filter.');
+            setExportError(err?.message || 'Gagal mengunduh Excel audit log. Silakan coba lagi atau persempit filter.');
         } finally {
             setExporting(false);
         }
@@ -193,130 +289,157 @@ export default function TabAuditLog({
 
     function gantiHalaman(url) {
         if (!url) return;
-        router.get(url, {}, { preserveState: true });
+        router.get(url, {}, {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['auditLogs', 'statAudit', 'filterAudit'],
+            onStart: () => setLoading(true),
+            onFinish: () => setLoading(false),
+        });
     }
 
-    function toggleExpand(id) {
-        setExpandedId((prev) => (prev === id ? null : id));
-    }
+    const adaFilter = Boolean(search || userId || kategori || tingkat || dateFrom || dateTo || sertakanMigrasi);
 
-    const adaFilter = Boolean(search || userId || kategori || dateFrom || dateTo);
+    const aktorAktifLabel = useMemo(() => {
+        if (!userId) return 'Semua Aktor';
+        if (userId === 'system') return 'Sistem Otomatis';
+        const found = daftarUserAudit.find((u) => String(u.id) === String(userId));
+        return found ? found.name : 'Aktor Dipilih';
+    }, [userId, daftarUserAudit]);
+
+    const daftarAktorTersaring = useMemo(() => {
+        const q = aktorCari.trim().toLowerCase();
+        if (!q) return daftarUserAudit;
+        return daftarUserAudit.filter((u) =>
+            String(u.name ?? '').toLowerCase().includes(q)
+            || String(u.no_karyawan ?? '').toLowerCase().includes(q)
+        );
+    }, [daftarUserAudit, aktorCari]);
+
+    const periodeLabel = useMemo(() => {
+        if (!dateFrom && !dateTo) return 'Semua Periode';
+        if (dateFrom && dateTo) return `${dateFrom} s/d ${dateTo}`;
+        if (dateFrom) return `Mulai ${dateFrom}`;
+        return `Hingga ${dateTo}`;
+    }, [dateFrom, dateTo]);
+
+    const ledgerItems = useMemo(() => {
+        if (!statAudit) return [];
+        const totalMigrasi = Number(statAudit.total_migrasi ?? 0);
+
+        return [
+            {
+                key: 'basis',
+                variant: 'anchor',
+                tone: 'navy',
+                icon: Activity,
+                label: sertakanMigrasi ? 'Total Log Audit' : 'Log Operasional',
+                value: Number(statAudit.total_semua ?? 0).toLocaleString('id-ID'),
+                meta: sertakanMigrasi
+                    ? 'Termasuk log migrasi'
+                    : totalMigrasi > 0
+                        ? `${totalMigrasi.toLocaleString('id-ID')} log migrasi disembunyikan`
+                        : 'Seluruh aktivitas operasional',
+                active: tingkat === '',
+                onClick: () => {
+                    if (tingkat !== '') {
+                        setTingkat('');
+                        terapkanFilter({ tingkat: '' });
+                    }
+                },
+            },
+            {
+                key: 'kritis',
+                tone: 'rose',
+                icon: ShieldAlert,
+                label: 'Kritis & Keamanan',
+                value: Number(statAudit.aksi_kritis ?? 0).toLocaleString('id-ID'),
+                meta: 'Keamanan, storno, rollback, hapus',
+                active: tingkat === 'kritis',
+                onClick: () => {
+                    const next = tingkat === 'kritis' ? '' : 'kritis';
+                    setTingkat(next);
+                    terapkanFilter({ tingkat: next });
+                },
+            },
+            {
+                key: 'peringatan',
+                tone: 'amber',
+                icon: AlertTriangle,
+                label: 'Peringatan & Tolak',
+                value: Number(statAudit.aksi_peringatan ?? 0).toLocaleString('id-ID'),
+                meta: 'Tolak, batal, resign, kebijakan',
+                active: tingkat === 'peringatan',
+                onClick: () => {
+                    const next = tingkat === 'peringatan' ? '' : 'peringatan';
+                    setTingkat(next);
+                    terapkanFilter({ tingkat: next });
+                },
+            },
+            {
+                key: 'aktor',
+                tone: 'green',
+                icon: Users,
+                label: 'Aktor Aktif',
+                value: `${Number(statAudit.total_aktor ?? 0).toLocaleString('id-ID')} user`,
+                meta: adaFilter ? 'Dalam cakupan filter aktif' : 'User tercatat di log',
+            },
+        ];
+    }, [statAudit, sertakanMigrasi, tingkat, adaFilter]);
 
     const auditLinks = (auditLogs?.links ?? [])
         .filter((link) => !link.label.includes('&laquo;') && !link.label.includes('&raquo;'));
 
     return (
-        <div className="space-y-6">
-            {/* Header info */}
-            <div>
-                <h3 className="text-base font-bold text-slate-800">Audit Trail & Rekam Jejak Forensik</h3>
-                <p className="text-sm text-slate-500 mt-0.5">
-                    Memantau seluruh aktivitas sistem, persetujuan keuangan, perubahan konfigurasi, serta mendeteksi anomali akses demi menjaga integritas koperasi.
-                </p>
-            </div>
+        <div className="space-y-4">
+            {/* 1. Unified Ledger Strip */}
+            {statAudit && <UnifiedLedgerStrip items={ledgerItems} columns={4} className="mb-0" />}
 
-            {/* Statistik Ringkas */}
-            {statAudit && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-                    <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
-                        <div className="flex items-center gap-2 text-slate-500 mb-1">
-                            <Activity size={16} className="text-brand-navy" />
-                            <span className="text-xs font-semibold">Total Log</span>
-                        </div>
-                        <p className="text-xl sm:text-2xl font-bold text-slate-800">
-                            {adaFilter ? statAudit.total_filtered : statAudit.total_semua}
-                            {adaFilter && (
-                                <span className="text-xs font-normal text-slate-400 ml-1.5">
-                                    dari {statAudit.total_semua}
-                                </span>
-                            )}
-                        </p>
-                    </div>
-
-                    <div className="bg-amber-50/50 border border-amber-200/70 rounded-2xl p-4">
-                        <div className="flex items-center gap-2 text-amber-700 mb-1">
-                            <ShieldAlert size={16} className="text-amber-600" />
-                            <span className="text-xs font-semibold">Aksi Kritis</span>
-                        </div>
-                        <p className="text-xl sm:text-2xl font-bold text-amber-900">
-                            {statAudit.aksi_kritis}
-                        </p>
-                    </div>
-
-                    <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-2xl p-4">
-                        <div className="flex items-center gap-2 text-emerald-700 mb-1">
-                            <Users size={16} className="text-brand-green" />
-                            <span className="text-xs font-semibold">Aktor Terdaftar</span>
-                        </div>
-                        <p className="text-xl sm:text-2xl font-bold text-emerald-950">
-                            {statAudit.total_aktor} <span className="text-xs font-normal text-slate-400">user</span>
-                        </p>
-                    </div>
-
-                    <div className="bg-gradient-to-br from-brand-navy/[0.04] to-white border border-slate-200/80 rounded-2xl p-4 flex flex-col justify-between shadow-2xs">
-                        <div className="flex items-center gap-2 text-brand-navy/80 mb-1">
-                            <Filter size={16} className="text-brand-navy" />
-                            <span className="text-xs font-semibold">Status Filter</span>
-                        </div>
-                        <p className="text-xs font-medium text-slate-600 truncate">
-                            {adaFilter ? 'Filter aktif diterapkan' : 'Menampilkan seluruh data'}
-                        </p>
-                    </div>
-                </div>
-            )}
-
-            {/* Filter Bar Lengkap */}
-            <div className="bg-gradient-to-br from-brand-navy/[0.03] via-white to-brand-green-light/20 border border-slate-200/85 shadow-2xs rounded-2xl p-4 sm:p-5 space-y-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                    {/* Pencarian bebas */}
-                    <div className="lg:col-span-2">
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">Cari Keterangan / IP / Aksi</label>
+            {/* 2. Pure White Compact Filter Toolbar */}
+            <div className="rounded-2xl border border-slate-200/95 bg-white shadow-[0_1px_3px_rgba(15,30,54,0.05)] p-3.5 sm:p-4 space-y-3">
+                {/* Baris 1: Pencarian, Modul, Aktor, Periode */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2.5">
+                    {/* Search */}
+                    <div className="xl:col-span-4">
                         <div className="relative group">
-                            <Search size={16} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-brand-green transition-colors pointer-events-none select-none" />
+                            <Search
+                                size={15}
+                                aria-hidden="true"
+                                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-brand-green transition-colors pointer-events-none select-none"
+                            />
                             <input
-                                type="search"
+                                type="text"
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
-                                placeholder="Cari nama, no. karyawan, IP, keterangan..."
+                                placeholder="Cari aksi, keterangan, IP, nama, NIK..."
                                 aria-label="Cari log audit"
-                                className={`w-full pl-10 pr-3 py-2 text-sm rounded-xl border border-slate-200/95 hover:border-slate-300 bg-white placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-brand-green focus:ring-[3px] focus:ring-brand-green/15 outline-none transition-all ${fokusRing}`}
+                                className={`w-full min-h-[38px] pl-9 pr-8 py-1.5 text-sm rounded-xl border border-slate-200/95 hover:border-slate-300 bg-white placeholder:text-slate-400 focus:border-brand-green outline-none transition-all ${fokusRing}`}
                             />
+                            {search && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearch('')}
+                                    aria-label="Bersihkan pencarian"
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded"
+                                >
+                                    <X size={14} />
+                                </button>
+                            )}
                         </div>
                     </div>
 
-                    {/* Filter User / Aktor */}
-                    <div>
-                        <label htmlFor="audit-user-select" className="block text-xs font-semibold text-slate-600 mb-1">Aktor (Per-User)</label>
-                        <select
-                            id="audit-user-select"
-                            value={userId}
-                            onChange={(e) => {
-                                setUserId(e.target.value);
-                                terapkanFilter({ user_id: e.target.value });
-                            }}
-                            className={`w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white focus:border-brand-green outline-none ${fokusRing}`}
-                        >
-                            <option value="">Semua Aktor</option>
-                            <option value="system">Sistem Otomatis (Tanpa User)</option>
-                            {daftarUserAudit.map((u) => (
-                                <option key={u.id} value={u.id}>
-                                    {u.name} {u.no_karyawan ? `(${u.no_karyawan})` : ''}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-
-                    {/* Filter Kategori Modul */}
-                    <div>
-                        <label htmlFor="audit-kategori-select" className="block text-xs font-semibold text-slate-600 mb-1">Modul / Kategori</label>
+                    {/* Modul */}
+                    <div className="xl:col-span-3">
                         <select
                             id="audit-kategori-select"
+                            aria-label="Filter modul"
                             value={kategori}
                             onChange={(e) => {
-                                setKategori(e.target.value);
-                                terapkanFilter({ kategori: e.target.value });
+                                const val = e.target.value;
+                                setKategori(val);
+                                terapkanFilter({ kategori: val });
                             }}
-                            className={`w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white focus:border-brand-green outline-none ${fokusRing}`}
+                            className={`w-full min-h-[38px] px-3 py-1.5 text-sm rounded-xl border border-slate-200/95 hover:border-slate-300 bg-white text-slate-700 focus:border-brand-green outline-none ${fokusRing}`}
                         >
                             <option value="">Semua Modul</option>
                             {Object.entries(daftarKategoriAudit).map(([k, label]) => (
@@ -327,278 +450,569 @@ export default function TabAuditLog({
                         </select>
                     </div>
 
-                    {/* Rentang Tanggal */}
-                    <div className="grid grid-cols-2 gap-2">
-                        <div>
-                            <label htmlFor="audit-date-from" className="block text-xs font-semibold text-slate-600 mb-1">Dari</label>
-                            <input
-                                id="audit-date-from"
-                                type="date"
-                                value={dateFrom}
-                                onChange={(e) => {
-                                    setDateFrom(e.target.value);
-                                    terapkanFilter({ date_from: e.target.value });
-                                }}
-                                className={`w-full px-2.5 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:border-brand-green outline-none ${fokusRing}`}
-                            />
-                        </div>
-                        <div>
-                            <label htmlFor="audit-date-to" className="block text-xs font-semibold text-slate-600 mb-1">Sampai</label>
-                            <input
-                                id="audit-date-to"
-                                type="date"
-                                value={dateTo}
-                                onChange={(e) => {
-                                    setDateTo(e.target.value);
-                                    terapkanFilter({ date_to: e.target.value });
-                                }}
-                                className={`w-full px-2.5 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:border-brand-green outline-none ${fokusRing}`}
-                            />
-                        </div>
+                    {/* Searchable Aktor Popover */}
+                    <div className="xl:col-span-3 relative" ref={aktorRef}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setAktorOpen((v) => !v);
+                                setPeriodeOpen(false);
+                            }}
+                            aria-expanded={aktorOpen}
+                            className={`w-full min-h-[38px] px-3 py-1.5 text-sm rounded-xl border bg-white flex items-center justify-between gap-2 text-left transition-colors ${
+                                userId
+                                    ? 'border-brand-navy/35 text-brand-navy font-semibold bg-slate-50/70'
+                                    : 'border-slate-200/95 hover:border-slate-300 text-slate-700'
+                            } ${fokusRing}`}
+                        >
+                            <span className="flex items-center gap-2 min-w-0">
+                                <UserCheck size={14} className={userId ? 'text-brand-navy shrink-0' : 'text-slate-400 shrink-0'} />
+                                <span className="truncate">{aktorAktifLabel}</span>
+                            </span>
+                            <ChevronDown size={14} className="text-slate-400 shrink-0" />
+                        </button>
+
+                        {aktorOpen && (
+                            <div className="absolute left-0 right-0 mt-1.5 z-30 rounded-xl border border-slate-200 bg-white shadow-xl p-2 space-y-1.5">
+                                <div className="relative">
+                                    <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                                    <input
+                                        type="text"
+                                        value={aktorCari}
+                                        onChange={(e) => setAktorCari(e.target.value)}
+                                        placeholder="Cari nama / NIK..."
+                                        autoFocus
+                                        className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 focus:border-brand-green outline-none"
+                                    />
+                                </div>
+                                <div className="max-h-56 overflow-y-auto divide-y divide-slate-50 text-xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setUserId('');
+                                            setAktorOpen(false);
+                                            setAktorCari('');
+                                            terapkanFilter({ user_id: '' });
+                                        }}
+                                        className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left hover:bg-slate-50 ${
+                                            userId === '' ? 'bg-slate-100/80 font-bold text-brand-navy' : 'text-slate-700'
+                                        }`}
+                                    >
+                                        <span>Semua Aktor</span>
+                                        {userId === '' && <Check size={13} className="text-brand-green-dark" />}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setUserId('system');
+                                            setAktorOpen(false);
+                                            setAktorCari('');
+                                            terapkanFilter({ user_id: 'system' });
+                                        }}
+                                        className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left hover:bg-slate-50 ${
+                                            userId === 'system' ? 'bg-slate-100/80 font-bold text-brand-navy' : 'text-slate-700'
+                                        }`}
+                                    >
+                                        <span>Sistem Otomatis (Tanpa User)</span>
+                                        {userId === 'system' && <Check size={13} className="text-brand-green-dark" />}
+                                    </button>
+                                    {daftarAktorTersaring.map((u) => {
+                                        const active = String(userId) === String(u.id);
+                                        return (
+                                            <button
+                                                key={u.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    const val = String(u.id);
+                                                    setUserId(val);
+                                                    setAktorOpen(false);
+                                                    setAktorCari('');
+                                                    terapkanFilter({ user_id: val });
+                                                }}
+                                                className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-slate-50 ${
+                                                    active ? 'bg-slate-100/80 font-bold text-brand-navy' : 'text-slate-700'
+                                                }`}
+                                            >
+                                                <span className="min-w-0 truncate">
+                                                    {u.name}
+                                                    {u.no_karyawan && (
+                                                        <span className="ml-1.5 text-[10px] font-mono text-slate-400">
+                                                            {u.no_karyawan}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                {active && <Check size={13} className="text-brand-green-dark shrink-0" />}
+                                            </button>
+                                        );
+                                    })}
+                                    {daftarAktorTersaring.length === 0 && (
+                                        <p className="px-2.5 py-3 text-center text-slate-400">Aktor tidak ditemukan</p>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Popover Periode */}
+                    <div className="xl:col-span-2 relative" ref={periodeRef}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setPeriodeOpen((v) => !v);
+                                setAktorOpen(false);
+                            }}
+                            aria-expanded={periodeOpen}
+                            className={`w-full min-h-[38px] px-3 py-1.5 text-sm rounded-xl border bg-white flex items-center justify-between gap-1.5 text-left transition-colors ${
+                                dateFrom || dateTo
+                                    ? 'border-brand-navy/35 text-brand-navy font-semibold bg-slate-50/70'
+                                    : 'border-slate-200/95 hover:border-slate-300 text-slate-700'
+                            } ${fokusRing}`}
+                        >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                                <Calendar size={14} className={dateFrom || dateTo ? 'text-brand-navy shrink-0' : 'text-slate-400 shrink-0'} />
+                                <span className="truncate text-xs sm:text-sm">{periodeLabel}</span>
+                            </span>
+                            <ChevronDown size={14} className="text-slate-400 shrink-0" />
+                        </button>
+
+                        {periodeOpen && (
+                            <div className="absolute right-0 mt-1.5 z-30 w-72 sm:w-80 rounded-xl border border-slate-200 bg-white shadow-xl p-3 space-y-3">
+                                <div>
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                                        Pintasan Periode
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                        {[
+                                            ['hari-ini', 'Hari Ini'],
+                                            ['7-hari', '7 Hari Terakhir'],
+                                            ['30-hari', '30 Hari Terakhir'],
+                                            ['bulan-ini', 'Bulan Ini'],
+                                        ].map(([kode, label]) => (
+                                            <button
+                                                key={kode}
+                                                type="button"
+                                                onClick={() => pilihPresetPeriode(kode)}
+                                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:border-brand-navy/30 hover:bg-slate-50 text-left"
+                                            >
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="pt-2 border-t border-slate-100 space-y-2">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        Rentang Kustom
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label htmlFor="audit-date-from" className="block text-[11px] text-slate-500 mb-0.5">
+                                                Dari
+                                            </label>
+                                            <input
+                                                id="audit-date-from"
+                                                type="date"
+                                                value={draftFrom}
+                                                onChange={(e) => setDraftFrom(e.target.value)}
+                                                className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 focus:border-brand-green outline-none"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label htmlFor="audit-date-to" className="block text-[11px] text-slate-500 mb-0.5">
+                                                Sampai
+                                            </label>
+                                            <input
+                                                id="audit-date-to"
+                                                type="date"
+                                                value={draftTo}
+                                                onChange={(e) => setDraftTo(e.target.value)}
+                                                className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 focus:border-brand-green outline-none"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center justify-between pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={resetPeriode}
+                                            className="text-xs font-semibold text-slate-500 hover:text-rose-600"
+                                        >
+                                            Reset Periode
+                                        </button>
+                                        <Button type="button" size="sm" onClick={terapkanPeriodeKustom}>
+                                            Terapkan
+                                        </Button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 
-                {/* Tombol Aksi Filter & Export */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
-                    <div className="flex items-center gap-2">
+                {/* Baris 2: Segmented Tingkat + Toggle Migrasi + Baris/Hal + Export Excel */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Segmented Tingkat */}
+                        <div className="inline-flex rounded-xl bg-slate-100/80 p-0.5 border border-slate-200/70">
+                            {[
+                                ['', 'Semua'],
+                                ['kritis', 'Kritis'],
+                                ['peringatan', 'Peringatan'],
+                            ].map(([val, label]) => {
+                                const aktif = tingkat === val;
+                                return (
+                                    <button
+                                        key={label}
+                                        type="button"
+                                        onClick={() => {
+                                            setTingkat(val);
+                                            terapkanFilter({ tingkat: val });
+                                        }}
+                                        className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-all ${
+                                            aktif
+                                                ? 'bg-white text-brand-navy shadow-2xs'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        {label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {/* Toggle Log Migrasi */}
+                        <button
+                            type="button"
+                            aria-pressed={sertakanMigrasi}
+                            onClick={() => {
+                                const next = !sertakanMigrasi;
+                                setSertakanMigrasi(next);
+                                terapkanFilter({ sertakan_migrasi: next });
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition-all ${fokusRing} ${
+                                sertakanMigrasi
+                                    ? 'bg-[#0F1E36] border-[#0F1E36] text-white shadow-2xs'
+                                    : 'bg-white border-slate-200/90 text-slate-600 hover:border-slate-300 hover:text-brand-navy'
+                            }`}
+                            title="Secara default data migrasi awal disembunyikan agar fokus pada aktivitas operasional"
+                        >
+                            <Database size={13} />
+                            <span>Log Migrasi</span>
+                            {statAudit?.total_migrasi > 0 && (
+                                <span
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums leading-none ${
+                                        sertakanMigrasi ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'
+                                    }`}
+                                >
+                                    {Number(statAudit.total_migrasi).toLocaleString('id-ID')}
+                                </span>
+                            )}
+                        </button>
+
                         {adaFilter && (
-                            <Button variant="ghost" size="sm" onClick={reset} className="text-slate-600 hover:text-red-600">
-                                <RotateCcw size={14} className="mr-1" />
-                                Reset Filter
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={reset}
+                                className="text-slate-500 hover:text-rose-600"
+                            >
+                                <RotateCcw size={13} className="mr-1" />
+                                Reset
                             </Button>
                         )}
-                        <span className="text-xs text-slate-400">
-                            {auditLogs ? `Ditemukan ${auditLogs.total} entri audit` : 'Memuat data...'}
-                        </span>
                     </div>
 
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        disabled={exporting}
-                        onClick={exportExcel}
-                        className="bg-emerald-700 hover:bg-emerald-800 text-white font-medium shadow-xs"
-                    >
-                        {exporting ? (
-                            <Loader2 size={15} className="mr-1.5 animate-spin" />
-                        ) : (
-                            <FileSpreadsheet size={15} className="mr-1.5" />
-                        )}
-                        {exporting ? 'Menyiapkan Excel...' : 'Export Excel (Multi-Sheet)'}
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        <select
+                            aria-label="Baris per halaman"
+                            value={perPage}
+                            onChange={(e) => {
+                                const next = Number(e.target.value);
+                                setPerPage(next);
+                                terapkanFilter({ per_page: next });
+                            }}
+                            className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-xl border border-slate-200/95 bg-white text-slate-600 hover:border-slate-300 outline-none ${fokusRing}`}
+                        >
+                            <option value={20}>20 / hal</option>
+                            <option value={50}>50 / hal</option>
+                            <option value={100}>100 / hal</option>
+                        </select>
+
+                        <button
+                            type="button"
+                            disabled={exporting}
+                            onClick={exportExcel}
+                            className={`inline-flex items-center gap-2 min-h-[34px] px-3 py-1.5 rounded-xl border border-emerald-200/90 bg-white hover:bg-emerald-50/70 text-xs font-semibold text-emerald-800 shadow-2xs transition-all disabled:opacity-60 ${fokusRing}`}
+                        >
+                            {exporting ? (
+                                <Loader2 size={15} className="animate-spin text-emerald-700" />
+                            ) : (
+                                <ExcelIcon size={16} />
+                            )}
+                            <span>{exporting ? 'Menyiapkan Excel...' : 'Export Excel'}</span>
+                        </button>
+                    </div>
                 </div>
 
                 {exportError && (
-                    <p role="alert" className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    <p role="alert" className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
                         {exportError}
                     </p>
                 )}
             </div>
 
-            {/* List Audit Log */}
+            {/* 3. Pure White Editorial Table & Compact Mobile List */}
             {!auditLogs ? (
-                <p className="text-base text-slate-400 text-center py-10">Memuat log audit...</p>
+                <div className="rounded-2xl border border-slate-200/95 bg-white p-10 text-center text-sm text-slate-500">
+                    Memuat log audit...
+                </div>
             ) : auditLogs.data.length === 0 ? (
-                <div className="text-center py-14 px-4 bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
+                <div className="rounded-2xl border border-dashed border-slate-200 bg-white py-14 px-4 text-center">
                     <Activity size={32} aria-hidden="true" className="mx-auto text-slate-300 mb-3" />
-                    <p className="text-base font-semibold text-slate-600">Tidak ada log audit ditemukan</p>
-                    <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                        {adaFilter ? 'Coba ubah kata kunci atau bersihkan filter tanggal/user di atas.' : 'Belum ada aktivitas tercatat di dalam sistem.'}
+                    <p className="text-base font-semibold text-slate-700">Tidak ada log audit ditemukan</p>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                        {adaFilter
+                            ? 'Coba ubah kata kunci, modul, periode, atau aktifkan toggle Log Migrasi di atas.'
+                            : 'Belum ada aktivitas operasional tercatat di dalam sistem.'}
                     </p>
                 </div>
             ) : (
-                <ol className="space-y-2.5">
-                    {auditLogs.data.map((log) => {
-                        const expanded = expandedId === log.id;
-                        const info = infoAksi(log.aksi);
-                        const punyaData = (log.data_lama && Object.keys(log.data_lama).length > 0)
-                            || (log.data_baru && Object.keys(log.data_baru).length > 0);
+                <div
+                    className={`rounded-2xl border border-slate-200/95 ring-1 ring-slate-900/[0.04] bg-white shadow-[0_1px_3px_rgba(15,30,54,0.07),0_10px_26px_-10px_rgba(15,30,54,0.10)] overflow-hidden transition-opacity ${
+                        loading ? 'opacity-60' : 'opacity-100'
+                    }`}
+                >
+                    {/* Desktop Editorial Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                            <thead>
+                                <tr className="bg-white border-b-[1.5px] border-[#0F1E36] text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                                    <th className="py-3 px-4 w-[135px]">Waktu</th>
+                                    <th className="py-3 px-4 w-[180px]">Aktor</th>
+                                    <th className="py-3 px-4 w-[240px]">Aktivitas & Modul</th>
+                                    <th className="py-3 px-4">Keterangan</th>
+                                    <th className="py-3 px-4 w-[125px] text-right">IP / Asal</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-xs">
+                                {auditLogs.data.map((log) => {
+                                    const info = infoAksi(log.aksi, log);
+                                    const punyaDiff = Boolean(log.has_diff ?? (log.data_lama || log.data_baru));
 
-                        return (
-                            <li
-                                key={log.id}
-                                    className={`rounded-2xl border transition-all duration-150 ${
-                                    expanded
-                                        ? 'border-brand-green/40 bg-white shadow-md ring-1 ring-brand-green/15'
-                                        : 'border-slate-200/85 bg-white shadow-[0_1px_4px_rgba(15,30,54,0.04)] hover:border-slate-300 hover:shadow-sm'
-                                }`}
-                            >
-                                <button
-                                    type="button"
-                                    onClick={() => punyaData && toggleExpand(log.id)}
-                                    disabled={!punyaData}
-                                    aria-expanded={expanded}
-                                    className={`w-full text-left px-4 sm:px-5 py-3.5 flex items-start gap-3 sm:gap-4 ${
-                                        punyaData ? 'cursor-pointer' : 'cursor-default'
-                                    }`}
-                                >
-                                    {/* Icon / Chevron */}
-                                    {punyaData ? (
-                                        <span className={`shrink-0 mt-0.5 w-7 h-7 rounded-xl flex items-center justify-center transition-colors ${info.outcomeStyle}`}>
-                                            {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                                        </span>
-                                    ) : (
-                                        <span className={`shrink-0 mt-0.5 w-7 h-7 rounded-xl flex items-center justify-center ${info.outcomeStyle}`}>
-                                            <Activity size={14} />
-                                        </span>
-                                    )}
+                                    return (
+                                        <tr
+                                            key={log.id}
+                                            tabIndex={0}
+                                            role="button"
+                                            onClick={() => setSelectedLog(log)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    setSelectedLog(log);
+                                                }
+                                            }}
+                                            className="group cursor-pointer hover:bg-[#F2FBF5] transition-colors focus-visible:outline-none focus-visible:bg-[#F2FBF5]"
+                                        >
+                                            {/* Waktu */}
+                                            <td className="py-2.5 px-4 align-top whitespace-nowrap">
+                                                <span className="block font-semibold text-slate-800">
+                                                    {waktuRelatif(log.created_at_iso ?? log.created_at)}
+                                                </span>
+                                                <span className="block text-[11px] text-slate-500 tabular-nums mt-0.5">
+                                                    {log.created_at_tanggal ?? log.created_at}{' '}
+                                                    {log.created_at_jam ?? ''}
+                                                </span>
+                                            </td>
 
-                                    {/* Konten utama */}
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-2 flex-wrap mb-1">
-                                            <span className="text-sm font-bold text-slate-800">{info.label}</span>
-                                            {info.kategoriLabel && (
-                                                <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold ${info.kategoriStyle}`}>
-                                                    {info.kategoriLabel}
-                                                </span>
-                                            )}
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold ${info.outcomeStyle}`}>
-                                                {info.label.includes('Tolak') ? 'Ditolak' : info.label.includes('Setujui') ? 'Disetujui' : info.label.includes('Cair') ? 'Dicairkan' : 'Aktivitas'}
-                                            </span>
-                                            {log.ip_address && (
-                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-medium bg-slate-100 text-slate-600">
-                                                    <Globe size={11} className="text-slate-400" />
-                                                    {log.ip_address}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <p className="text-sm text-slate-600 leading-snug">{log.keterangan}</p>
-                                    </div>
+                                            {/* Aktor */}
+                                            <td className="py-2.5 px-4 align-top">
+                                                {log.user ? (
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <span className="w-6 h-6 rounded-full bg-brand-navy text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                                            {inisialNama(log.user.name)}
+                                                        </span>
+                                                        <div className="min-w-0">
+                                                            <span className="block font-semibold text-slate-800 truncate max-w-[130px]">
+                                                                {log.user.name}
+                                                            </span>
+                                                            {log.user.no_karyawan && (
+                                                                <span className="block text-[10px] font-mono text-slate-500 truncate">
+                                                                    {log.user.no_karyawan}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-[9px] font-bold flex items-center justify-center shrink-0">
+                                                            SYS
+                                                        </span>
+                                                        <span className="font-medium text-slate-600">Sistem</span>
+                                                    </div>
+                                                )}
+                                            </td>
 
-                                    {/* Metadata kanan (Aktor & Waktu) */}
-                                    <div className="shrink-0 flex items-center gap-2.5 sm:flex-col sm:items-end sm:gap-1">
-                                        {log.user ? (
-                                            <span className="flex items-center gap-2" title={`User ID #${log.user.id} - ${log.user.name}`}>
-                                                <span className="w-7 h-7 rounded-full bg-brand-navy text-white text-[11px] font-bold flex items-center justify-center shrink-0 shadow-xs">
-                                                    {inisialNama(log.user.name)}
-                                                </span>
-                                                <div className="hidden sm:block text-right">
-                                                    <span className="block text-xs font-semibold text-slate-800 max-w-[150px] truncate leading-tight">
-                                                        {log.user.name}
+                                            {/* Aktivitas & Modul */}
+                                            <td className="py-2.5 px-4 align-top">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span
+                                                        className={`w-2 h-2 rounded-full shrink-0 ${info.tingkatDot}`}
+                                                        title={`Tingkat: ${info.tingkatLabel}`}
+                                                    />
+                                                    <span className="font-semibold text-slate-800 group-hover:text-brand-navy leading-snug">
+                                                        {info.label}
                                                     </span>
-                                                    {log.user.no_karyawan && (
-                                                        <span className="block text-[10px] text-slate-400 font-mono">
-                                                            {log.user.no_karyawan}
+                                                </div>
+                                                <div className="mt-1 flex items-center gap-1.5 flex-wrap pl-3.5">
+                                                    {info.kategoriLabel && (
+                                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${info.kategoriStyle}`}>
+                                                            {info.kategoriLabel}
+                                                        </span>
+                                                    )}
+                                                    {info.tingkat !== 'normal' && (
+                                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none ${info.tingkatBadge}`}>
+                                                            {info.tingkatLabel}
                                                         </span>
                                                     )}
                                                 </div>
-                                            </span>
-                                        ) : (
-                                            <span className="flex items-center gap-1.5" title="Dijalankan oleh sistem otomatis / scheduler">
-                                                <span className="w-7 h-7 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0">
-                                                    SYS
-                                                </span>
-                                                <span className="hidden sm:inline text-xs font-medium text-slate-500">
-                                                    Sistem
-                                                </span>
-                                            </span>
-                                        )}
-                                        <time
-                                            title={log.created_at}
-                                            className="text-xs text-slate-400 whitespace-nowrap mt-0.5"
-                                        >
-                                            {waktuRelatif(log.created_at)}
-                                        </time>
-                                    </div>
-                                </button>
+                                            </td>
 
-                                {/* Detail diff & Forensik saat di-expand */}
-                                {expanded && (
-                                    <div className="px-4 sm:px-5 pb-4.5 pt-1 pl-[52px] sm:pl-[64px] border-t border-slate-100 bg-gradient-to-b from-slate-50/50 to-brand-green-light/15 rounded-b-2xl space-y-3">
-                                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                                            <span className="font-semibold text-slate-700">
-                                                Detail Forensik Log #{log.id}
-                                            </span>
-                                            <span className="text-slate-400">
-                                                Waktu: {log.created_at} WITA
-                                            </span>
-                                        </div>
-
-                                        {/* IP & User Agent Info */}
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-white p-3 rounded-xl border border-slate-200">
-                                            <div className="flex items-start gap-2">
-                                                <Globe size={14} className="text-slate-400 shrink-0 mt-0.5" />
-                                                <div>
-                                                    <span className="font-semibold text-slate-600 block">IP Address:</span>
-                                                    <span className="font-mono text-slate-800">{log.ip_address ?? 'Tidak terekam (internal)'}</span>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-start gap-2">
-                                                <Laptop size={14} className="text-slate-400 shrink-0 mt-0.5" />
-                                                <div className="min-w-0 flex-1">
-                                                    <span className="font-semibold text-slate-600 block">Perangkat / Browser:</span>
-                                                    <span className="text-slate-700 break-all text-[11px] font-mono leading-tight block">
-                                                        {log.user_agent ?? 'Tidak tersedia'}
+                                            {/* Keterangan */}
+                                            <td className="py-2.5 px-4 align-top">
+                                                <p className="text-slate-600 leading-snug line-clamp-2 max-w-md">
+                                                    {log.keterangan || '—'}
+                                                </p>
+                                                {punyaDiff && (
+                                                    <span className="inline-block mt-1 text-[10px] font-semibold text-brand-green-dark">
+                                                        Lihat detail & diff ›
                                                     </span>
-                                                </div>
-                                            </div>
-                                        </div>
+                                                )}
+                                            </td>
 
-                                        {/* Perubahan Data */}
-                                        <div>
-                                            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-                                                Perubahan Data (State Diff):
-                                            </p>
-                                            <DataDiff dataLama={log.data_lama} dataBaru={log.data_baru} />
-                                        </div>
-                                    </div>
-                                )}
-                            </li>
-                        );
-                    })}
-                </ol>
-            )}
-
-            {/* Pagination */}
-            {auditLogs && auditLogs.last_page > 1 && (
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
-                    <p className="text-xs text-slate-400">
-                        Menampilkan {auditLogs.from}–{auditLogs.to} dari {auditLogs.total} log
-                    </p>
-                    <div className="flex items-center gap-1 flex-wrap">
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!auditLogs.prev_page_url}
-                            onClick={() => gantiHalaman(auditLogs.prev_page_url)}
-                            aria-label="Halaman sebelumnya"
-                        >
-                            <ChevronLeft size={16} />
-                            Sebelumnya
-                        </Button>
-                        {auditLinks.map((link, i) => (
-                            link.label === '…' ? (
-                                <span key={`dots-${i}`} className="px-1 text-sm text-slate-400">…</span>
-                            ) : (
-                                <button
-                                    key={`page-${i}`}
-                                    type="button"
-                                    onClick={() => gantiHalaman(link.url)}
-                                    aria-current={link.active ? 'page' : undefined}
-                                    className={`min-w-9 h-9 px-2 text-sm font-semibold rounded-xl transition-all ${fokusRing} ${
-                                        link.active
-                                            ? 'bg-gradient-to-b from-brand-navy-light to-brand-navy text-white shadow-xs'
-                                            : 'text-slate-600 hover:bg-brand-green-light/60 hover:text-brand-navy'
-                                    }`}
-                                >
-                                    {link.label}
-                                </button>
-                            )
-                        ))}
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!auditLogs.next_page_url}
-                            onClick={() => gantiHalaman(auditLogs.next_page_url)}
-                            aria-label="Halaman berikutnya"
-                        >
-                            Berikutnya
-                            <ChevronRight size={16} />
-                        </Button>
+                                            {/* IP */}
+                                            <td className="py-2.5 px-4 align-top text-right whitespace-nowrap">
+                                                {log.ip_address ? (
+                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-100 text-slate-600">
+                                                        <Globe size={11} className="text-slate-400" />
+                                                        {log.ip_address}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[11px] text-slate-400 font-mono">Internal</span>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
                     </div>
+
+                    {/* Mobile Compact List */}
+                    <ul className="md:hidden divide-y divide-slate-100">
+                        {auditLogs.data.map((log) => {
+                            const info = infoAksi(log.aksi, log);
+
+                            return (
+                                <li key={log.id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedLog(log)}
+                                        className="w-full text-left px-4 py-3 hover:bg-[#F2FBF5] transition-colors space-y-1.5"
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className={`w-2 h-2 rounded-full shrink-0 ${info.tingkatDot}`} />
+                                                <span className="text-sm font-bold text-slate-800 truncate">{info.label}</span>
+                                            </div>
+                                            <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                                                {waktuRelatif(log.created_at_iso ?? log.created_at)}
+                                            </span>
+                                        </div>
+
+                                        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                                            {log.keterangan || '—'}
+                                        </p>
+
+                                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                {info.kategoriLabel && (
+                                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${info.kategoriStyle}`}>
+                                                        {info.kategoriLabel}
+                                                    </span>
+                                                )}
+                                                <span className="truncate font-medium text-slate-700">
+                                                    {log.user?.name ?? 'Sistem'}
+                                                </span>
+                                            </div>
+                                            <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                                                {log.ip_address ?? 'Internal'}
+                                            </span>
+                                        </div>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ul>
                 </div>
             )}
+
+            {/* 4. Pagination Footer */}
+            {auditLogs && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <p className="text-xs text-slate-500">
+                        {auditLogs.total > 0
+                            ? `Menampilkan ${auditLogs.from}–${auditLogs.to} dari ${Number(auditLogs.total).toLocaleString('id-ID')} log`
+                            : '0 log'}
+                    </p>
+                    {auditLogs.last_page > 1 && (
+                        <div className="flex items-center gap-1 flex-wrap">
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={!auditLogs.prev_page_url}
+                                onClick={() => gantiHalaman(auditLogs.prev_page_url)}
+                                aria-label="Halaman sebelumnya"
+                            >
+                                <ChevronLeft size={16} />
+                                Sebelumnya
+                            </Button>
+                            {auditLinks.map((link, i) => (
+                                link.label === '…' || link.label === '...' ? (
+                                    <span key={`dots-${i}`} className="px-1 text-sm text-slate-400">…</span>
+                                ) : (
+                                    <button
+                                        key={`page-${i}`}
+                                        type="button"
+                                        onClick={() => link.url && gantiHalaman(link.url)}
+                                        disabled={!link.url}
+                                        aria-current={link.active ? 'page' : undefined}
+                                        className={`min-w-8 h-8 px-2 text-xs font-semibold rounded-lg transition-all ${fokusRing} ${
+                                            link.active
+                                                ? 'bg-brand-navy text-white shadow-2xs'
+                                                : 'text-slate-600 hover:bg-brand-green-light/60 hover:text-brand-navy'
+                                        }`}
+                                    >
+                                        {link.label}
+                                    </button>
+                                )
+                            ))}
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={!auditLogs.next_page_url}
+                                onClick={() => gantiHalaman(auditLogs.next_page_url)}
+                                aria-label="Halaman berikutnya"
+                            >
+                                Berikutnya
+                                <ChevronRight size={16} />
+                            </Button>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* 5. Forensic Slide-Over Detail Drawer */}
+            <AuditDetailDrawer log={selectedLog} onClose={() => setSelectedLog(null)} />
         </div>
     );
 }
