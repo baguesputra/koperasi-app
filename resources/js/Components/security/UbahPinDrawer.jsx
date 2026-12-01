@@ -1,31 +1,31 @@
 import { router } from '@inertiajs/react';
 import axios from 'axios';
-import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CheckCircle2, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import Button from '@/Components/ui/Button';
 import Drawer from '@/Components/ui/Drawer';
 import { DrawerBody, DrawerFooter, DrawerFooterActions } from '@/Components/ui/DrawerSection';
 import FormField from '@/Components/ui/FormField';
-import TextField from '@/Components/ui/TextField';
-
-const hanyaAngka = (nilai) => nilai.replace(/\D/g, '').slice(0, 6);
+import PinCodeInput from '@/Components/security/PinCodeInput';
 
 export default function UbahPinDrawer({ show = false, onClose = () => {}, hasPin = true }) {
     const [oldPin, setOldPin] = useState('');
     const [pin, setPin] = useState('');
     const [pinConfirmation, setPinConfirmation] = useState('');
-    const [showDigits, setShowDigits] = useState(false);
     const [loading, setLoading] = useState(false);
     const [berhasil, setBerhasil] = useState(false);
     const [errorUmum, setErrorUmum] = useState('');
     const [fieldErrors, setFieldErrors] = useState({});
+
+    const oldPinRef = useRef(null);
+    const newPinRef = useRef(null);
+    const confirmPinRef = useRef(null);
 
     useEffect(() => {
         if (!show) return;
         setOldPin('');
         setPin('');
         setPinConfirmation('');
-        setShowDigits(false);
         setLoading(false);
         setBerhasil(false);
         setErrorUmum('');
@@ -86,6 +86,9 @@ export default function UbahPinDrawer({ show = false, onClose = () => {}, hasPin
         }
     }
 
+    const konfirmasiCocok = pin.length === 6 && pinConfirmation.length === 6 && pin === pinConfirmation;
+    const konfirmasiSalah = pinConfirmation.length === 6 && pin.length === 6 && pin !== pinConfirmation;
+
     return (
         <Drawer
             show={show}
@@ -136,65 +139,86 @@ export default function UbahPinDrawer({ show = false, onClose = () => {}, hasPin
                         )}
 
                         <div className="rounded-2xl bg-white border border-slate-200/85 p-5 space-y-4">
-                            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                                    <KeyRound size={14} aria-hidden="true" />
-                                    <span>Kredensial PIN 6 Digit</span>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowDigits((v) => !v)}
-                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-brand-navy cursor-pointer"
-                                >
-                                    {showDigits ? <EyeOff size={14} /> : <Eye size={14} />}
-                                    <span>{showDigits ? 'Sembunyikan' : 'Tampilkan'}</span>
-                                </button>
+                            <div className="flex items-center gap-2 pb-3 border-b border-slate-100 text-xs font-bold uppercase tracking-wider text-slate-500">
+                                <KeyRound size={14} aria-hidden="true" />
+                                <span>Kredensial PIN 6 Digit</span>
                             </div>
 
                             {hasPin && (
                                 <FormField label="PIN Saat Ini" required error={fieldErrors.old_pin}>
-                                    <TextField
-                                        type={showDigits ? 'text' : 'password'}
-                                        inputMode="numeric"
-                                        autoComplete="current-password"
-                                        maxLength={6}
-                                        value={oldPin}
-                                        onChange={(e) => setOldPin(hanyaAngka(e.target.value))}
-                                        placeholder="••••••"
-                                        className="font-mono tracking-[0.35em]"
-                                        invalid={Boolean(fieldErrors.old_pin)}
-                                        data-autofocus="true"
-                                    />
+                                    <div className="flex justify-center pt-1">
+                                        <PinCodeInput
+                                            inputRef={oldPinRef}
+                                            value={oldPin}
+                                            onChange={(val) => {
+                                                setOldPin(val);
+                                                setFieldErrors((prev) => ({ ...prev, old_pin: undefined }));
+                                            }}
+                                            onComplete={() => newPinRef.current?.focus()}
+                                            invalid={Boolean(fieldErrors.old_pin)}
+                                            disabled={loading}
+                                            size="sm"
+                                            dataAutofocus="true"
+                                            ariaLabel="PIN Saat Ini"
+                                        />
+                                    </div>
                                 </FormField>
                             )}
 
                             <FormField label="PIN Baru" required error={fieldErrors.pin}>
-                                <TextField
-                                    type={showDigits ? 'text' : 'password'}
-                                    inputMode="numeric"
-                                    autoComplete="new-password"
-                                    maxLength={6}
-                                    value={pin}
-                                    onChange={(e) => setPin(hanyaAngka(e.target.value))}
-                                    placeholder="••••••"
-                                    className="font-mono tracking-[0.35em]"
-                                    invalid={Boolean(fieldErrors.pin)}
-                                    data-autofocus={!hasPin ? 'true' : undefined}
-                                />
+                                <div className="flex justify-center pt-1">
+                                    <PinCodeInput
+                                        inputRef={newPinRef}
+                                        value={pin}
+                                        onChange={(val) => {
+                                            setPin(val);
+                                            setFieldErrors((prev) => ({ ...prev, pin: undefined }));
+                                        }}
+                                        onComplete={(val) => {
+                                            if (/^(\d)\1{5}$/.test(val)) {
+                                                setFieldErrors((prev) => ({
+                                                    ...prev,
+                                                    pin: 'PIN terlalu lemah (hindari 6 angka yang sama).',
+                                                }));
+                                                return;
+                                            }
+                                            setFieldErrors((prev) => ({ ...prev, pin: undefined }));
+                                            confirmPinRef.current?.focus();
+                                        }}
+                                        invalid={Boolean(fieldErrors.pin)}
+                                        disabled={loading}
+                                        size="sm"
+                                        dataAutofocus={!hasPin ? 'true' : undefined}
+                                        ariaLabel="PIN Baru"
+                                    />
+                                </div>
                             </FormField>
 
                             <FormField label="Konfirmasi PIN Baru" required error={fieldErrors.pin_confirmation}>
-                                <TextField
-                                    type={showDigits ? 'text' : 'password'}
-                                    inputMode="numeric"
-                                    autoComplete="new-password"
-                                    maxLength={6}
-                                    value={pinConfirmation}
-                                    onChange={(e) => setPinConfirmation(hanyaAngka(e.target.value))}
-                                    placeholder="••••••"
-                                    className="font-mono tracking-[0.35em]"
-                                    invalid={Boolean(fieldErrors.pin_confirmation)}
-                                />
+                                <div className="flex flex-col items-center pt-1 gap-1.5">
+                                    <PinCodeInput
+                                        inputRef={confirmPinRef}
+                                        value={pinConfirmation}
+                                        onChange={(val) => {
+                                            setPinConfirmation(val);
+                                            setFieldErrors((prev) => ({ ...prev, pin_confirmation: undefined }));
+                                        }}
+                                        invalid={Boolean(fieldErrors.pin_confirmation) || konfirmasiSalah}
+                                        disabled={loading}
+                                        size="sm"
+                                        ariaLabel="Konfirmasi PIN Baru"
+                                    />
+                                    {konfirmasiCocok && !fieldErrors.pin_confirmation && (
+                                        <span className="text-[11px] font-semibold text-brand-green-dark">
+                                            PIN baru cocok
+                                        </span>
+                                    )}
+                                    {konfirmasiSalah && !fieldErrors.pin_confirmation && (
+                                        <span className="text-[11px] font-semibold text-rose-600">
+                                            Konfirmasi PIN belum cocok
+                                        </span>
+                                    )}
+                                </div>
                             </FormField>
                         </div>
 

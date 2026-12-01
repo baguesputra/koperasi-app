@@ -1,40 +1,36 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Head, useForm, usePage } from '@inertiajs/react';
 import { route } from 'ziggy-js';
-import { ShieldAlert, LogOut, Lock, RefreshCw, Delete } from 'lucide-react';
-import Button from '@/Components/ui/Button';
+import { ShieldCheck, LogOut, Lock, RefreshCw } from 'lucide-react';
+import FotoAnggota from '@/Components/ui/FotoAnggota';
+import PinCodeInput from '@/Components/security/PinCodeInput';
+import AdaptivePinKeypad from '@/Components/security/AdaptivePinKeypad';
 
 export default function ConfirmPassword() {
     const { props } = usePage();
+    const user = props.auth?.user;
     const csrfToken = typeof document !== 'undefined'
         ? document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
         : null;
 
     const [pin, setPin] = useState('');
     const [shake, setShake] = useState(false);
-    const inputRef = useRef(null);
 
-    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
+    const { setData, post, processing, errors, clearErrors } = useForm({
         pin: '',
     });
 
     useEffect(() => {
-        const t = setTimeout(() => inputRef.current?.focus(), 150);
-        return () => clearTimeout(t);
-    }, []);
-
-    useEffect(() => {
         if (errors.pin) {
             setShake(true);
-            const t = setTimeout(() => setShake(false), 500);
+            const t = window.setTimeout(() => setShake(false), 420);
             setPin('');
             setData('pin', '');
-            inputRef.current?.focus();
-            return () => clearTimeout(t);
+            return () => window.clearTimeout(t);
         }
     }, [errors.pin]);
 
-    const submitPin = (pinToSubmit) => {
+    const submitPin = useCallback((pinToSubmit) => {
         if (processing || pinToSubmit.length !== 6) return;
         setData('pin', pinToSubmit);
         post(route('password.confirm'), {
@@ -45,195 +41,198 @@ export default function ConfirmPassword() {
                 setData('pin', '');
             },
         });
-    };
+    }, [processing, post, setData]);
 
-    const handleDigitPress = (digit) => {
+    const handleDigitPress = useCallback((digit) => {
         if (processing) return;
         clearErrors();
-        if (pin.length < 6) {
-            const nextVal = pin + digit;
-            setPin(nextVal);
+        setPin((prev) => {
+            if (prev.length >= 6) return prev;
+            const nextVal = prev + digit;
             setData('pin', nextVal);
             if (nextVal.length === 6) {
                 submitPin(nextVal);
             }
-        }
-    };
+            return nextVal;
+        });
+    }, [processing, clearErrors, setData, submitPin]);
 
-    const handleBackspace = () => {
+    const handleBackspace = useCallback(() => {
         if (processing) return;
         clearErrors();
-        setPin((prev) => prev.slice(0, -1));
-        setData('pin', (prev) => prev.slice(0, -1));
-    };
+        setPin((prev) => {
+            const nextVal = prev.slice(0, -1);
+            setData('pin', nextVal);
+            return nextVal;
+        });
+    }, [processing, clearErrors, setData]);
 
-    const handleClear = () => {
+    const handleClear = useCallback(() => {
         if (processing) return;
         clearErrors();
         setPin('');
         setData('pin', '');
-        inputRef.current?.focus();
-    };
+    }, [processing, clearErrors, setData]);
 
-    function handleSubmit(e) {
-        e.preventDefault();
-        submitPin(pin);
-    }
+    useEffect(() => {
+        if (processing) return undefined;
+
+        const handleKeyDown = (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+            if (e.key >= '0' && e.key <= '9') {
+                e.preventDefault();
+                handleDigitPress(e.key);
+            } else if (e.key === 'Backspace') {
+                e.preventDefault();
+                handleBackspace();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                handleClear();
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [processing, handleDigitPress, handleBackspace, handleClear]);
 
     return (
-        <div
-            className="min-h-screen flex items-center justify-center bg-gradient-to-b from-brand-navy/5 to-slate-50 px-4 py-8 select-none"
-            onClick={() => inputRef.current?.focus()}
-        >
+        <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-b from-white via-slate-50/45 to-white px-4 py-8 select-none">
             <Head title="Konfirmasi PIN Area Sensitif" />
 
-            {/* Hidden Input untuk fokus keyboard fisik & mobile */}
-            <input
-                ref={inputRef}
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                value={pin}
-                onChange={(e) => {
-                    clearErrors();
-                    const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                    setPin(val);
-                    setData('pin', val);
-                    if (val.length === 6) {
-                        submitPin(val);
-                    }
-                }}
-                className="opacity-0 absolute pointer-events-none w-0 h-0"
-                autoFocus
-                tabIndex={-1}
-            />
+            <div className={shake ? 'animate-shake w-full max-w-[720px]' : 'w-full max-w-[720px]'}>
+                <div className="w-full rounded-[28px] overflow-hidden bg-[#0D1B30] shadow-[0_24px_64px_-20px_rgba(15,30,54,0.22)] grid grid-cols-1 md:grid-cols-[275px_minmax(0,1fr)] animate-pin-vault">
+                    {/* Panel Kiri: Identitas Vault Navy */}
+                    <div className="bg-gradient-to-br from-[#0D1B30] via-[#102340] to-[#143052] text-white p-5 sm:p-6 md:p-8 flex flex-col justify-between items-center text-center relative overflow-hidden">
+                        <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-emerald-400/12 blur-3xl" />
+                        <div className="pointer-events-none absolute -bottom-16 -left-12 w-40 h-40 rounded-full bg-sky-400/8 blur-3xl" />
 
-            <div className={`w-full max-w-sm transition-transform ${shake ? 'animate-shake' : ''}`}>
-                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xl p-6 sm:p-7 flex flex-col items-center text-center">
-                    {/* Header Icon */}
-                    <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200/60 flex items-center justify-center mb-4 shadow-sm">
-                        <ShieldAlert size={28} className="stroke-[2.2]" />
-                    </div>
+                        <div className="relative flex flex-col items-center gap-2">
+                            <div className="w-9 h-9 rounded-xl bg-white/10 ring-1 ring-white/15 p-1.5 flex items-center justify-center shrink-0">
+                                <img src="/images/logo-ui.webp" alt="Koperasi Karya Mandiri" width="24" height="24" className="w-6 h-6 object-contain" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold tracking-tight text-white">Koperasi Karya Mandiri</p>
+                                <p className="text-[10px] text-slate-300/80 uppercase tracking-wider">Area Administratif</p>
+                            </div>
+                        </div>
 
-                    <h1 className="text-xl font-bold text-slate-800 tracking-tight leading-tight">
-                        Area Sensitif Terkunci
-                    </h1>
-                    <p className="text-xs text-slate-500 mt-1 max-w-[280px] leading-relaxed">
-                        Masukkan 6 digit PIN Keamanan akun Anda untuk membuka akses ke <strong>Pengaturan</strong> dan <strong>Kelola Pengguna</strong>.
-                    </p>
-
-                    {/* 6 Digit PIN Boxes */}
-                    <div className="mt-6 flex items-center justify-center gap-2.5">
-                        {[0, 1, 2, 3, 4, 5].map((idx) => {
-                            const isFilled = pin.length > idx;
-                            const isCurrent = pin.length === idx;
-                            return (
-                                <div
-                                    key={idx}
-                                    className={`w-10 h-12 rounded-xl border flex items-center justify-center transition-all duration-200 ${
-                                        isFilled
-                                            ? 'border-brand-green bg-brand-green/5 scale-105 shadow-sm'
-                                            : isCurrent
-                                            ? 'border-brand-green bg-white ring-2 ring-brand-green/30'
-                                            : 'border-slate-200 bg-slate-50/60'
-                                    }`}
-                                >
-                                    {isFilled ? (
-                                        <div className="w-3.5 h-3.5 rounded-full bg-brand-green-dark shadow-sm animate-scale-up" />
-                                    ) : (
-                                        <span className="text-slate-300 text-xs">•</span>
-                                    )}
+                        <div className="relative my-5 md:my-6 flex flex-col items-center text-center gap-3 w-full">
+                            {user ? (
+                                <div className="relative shrink-0">
+                                    <FotoAnggota
+                                        nama={user.name}
+                                        fotoUrl={user.foto_url}
+                                        ukuran="lg"
+                                        className="w-16 h-16 md:w-[72px] md:h-[72px] ring-2 ring-white/25 shadow-lg"
+                                    />
+                                    <div className="absolute -bottom-1 -right-1 bg-emerald-500 text-white p-1 rounded-full shadow ring-2 ring-[#102340]">
+                                        <ShieldCheck size={11} className="stroke-[2.5]" />
+                                    </div>
                                 </div>
-                            );
-                        })}
+                            ) : (
+                                <div className="w-14 h-14 rounded-2xl bg-white/10 ring-1 ring-white/15 text-emerald-300 flex items-center justify-center shrink-0">
+                                    <ShieldCheck size={26} />
+                                </div>
+                            )}
+
+                            <div className="min-w-0 w-full flex flex-col items-center">
+                                {user?.name && (
+                                    <h2 className="text-base md:text-lg font-bold text-white tracking-tight leading-snug max-w-full truncate">
+                                        {user.name}
+                                    </h2>
+                                )}
+                                {user?.no_karyawan && (
+                                    <p className="text-xs text-slate-300/85 font-mono mt-0.5 truncate">
+                                        NIK: {user.no_karyawan}
+                                    </p>
+                                )}
+                                <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-300/25 text-emerald-200 text-[11px] font-semibold">
+                                    Verifikasi Area Sensitif
+                                </div>
+                                <p className="hidden md:block text-[11px] text-slate-300/80 mt-2 leading-relaxed max-w-[200px]">
+                                    Akses Pengaturan &amp; Kelola Pengguna
+                                </p>
+                            </div>
+                        </div>
+
+                        <p className="relative hidden md:flex items-center justify-center gap-1.5 text-[11px] text-slate-300/80 pt-3.5 border-t border-white/[0.08] w-full">
+                            <Lock size={12} className="text-emerald-300 shrink-0" />
+                            Proteksi berlapis menu administratif
+                        </p>
                     </div>
 
-                    {/* Status & Error Message */}
-                    <div className="mt-3 min-h-[32px] flex items-center justify-center px-2">
-                        {processing ? (
-                            <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                                <RefreshCw size={13} className="animate-spin text-brand-green" />
-                                Memverifikasi PIN...
-                            </div>
-                        ) : errors.pin ? (
-                            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 animate-pulse">
-                                <Lock size={13} className="shrink-0" />
-                                <span>{errors.pin}</span>
-                            </div>
-                        ) : (
-                            <p className="text-xs text-slate-400">
-                                Ketik 6 digit PIN Anda
+                    {/* Panel Kanan: Workspace PIN Pure White */}
+                    <div className="bg-white rounded-b-[28px] md:rounded-bl-none md:rounded-r-[28px] border-x border-b md:border-l-0 md:border-t md:border-r md:border-b border-slate-200/85 p-6 sm:p-8 md:p-9 md:min-h-[380px] flex flex-col justify-between text-center">
+                        <div className="my-auto py-1">
+                            <h1 className="text-lg sm:text-xl font-bold text-[#0F1E36] tracking-tight leading-tight">
+                                Konfirmasi PIN Keamanan
+                            </h1>
+                            <p className="text-xs text-slate-500 mt-1.5 max-w-[290px] mx-auto leading-relaxed">
+                                Masukkan 6 digit PIN akun Anda. Halaman terbuka otomatis setelah 6 digit terisi.
                             </p>
-                        )}
-                    </div>
 
-                    {/* Touch Keypad */}
-                    <div className="mt-2 w-full grid grid-cols-3 gap-2 max-w-[260px]">
-                        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => (
+                            <div className="mt-6 flex justify-center">
+                                <PinCodeInput
+                                    value={pin}
+                                    variant="boxes"
+                                    size="lg"
+                                    invalid={Boolean(errors.pin)}
+                                    disabled={processing}
+                                    readOnlyKeyboard
+                                    ariaLabel="Masukkan 6 digit PIN untuk membuka area sensitif"
+                                />
+                            </div>
+
+                            <div className="mt-3.5 min-h-[30px] flex items-center justify-center px-2">
+                                {processing ? (
+                                    <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+                                        <RefreshCw size={13} className="animate-spin text-[#0F1E36]" />
+                                        Memverifikasi PIN...
+                                    </div>
+                                ) : errors.pin ? (
+                                    <div role="alert" className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+                                        <Lock size={13} className="shrink-0" />
+                                        <span>{errors.pin}</span>
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-slate-500">
+                                        Otomatis terbuka setelah 6 digit terisi
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="mt-3 w-full">
+                                <AdaptivePinKeypad
+                                    onDigit={handleDigitPress}
+                                    onBackspace={handleBackspace}
+                                    onClear={handleClear}
+                                    clearLabel="Hapus"
+                                    disabled={processing}
+                                    hasValue={pin.length > 0}
+                                />
+                            </div>
+                        </div>
+
+                        <form method="POST" action={route('logout')} className="mt-5 pt-4 border-t border-slate-100 w-full flex items-center justify-between text-xs">
+                            <input type="hidden" name="_token" value={csrfToken ?? ''} />
+                            <span className="text-slate-500">Bukan akun Anda?</span>
                             <button
-                                key={digit}
-                                type="button"
-                                disabled={processing}
-                                onClick={() => handleDigitPress(String(digit))}
-                                className="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 active:scale-95 text-slate-800 text-lg font-bold flex items-center justify-center transition-all disabled:opacity-40"
+                                type="submit"
+                                className="inline-flex items-center gap-1.5 font-semibold text-rose-600 hover:text-rose-700 transition-colors py-1 px-2.5 rounded-lg hover:bg-rose-50 cursor-pointer"
                             >
-                                {digit}
+                                <LogOut size={13} />
+                                Keluar
                             </button>
-                        ))}
-                        <button
-                            type="button"
-                            disabled={processing || pin.length === 0}
-                            onClick={handleClear}
-                            className="h-12 rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-500 text-xs font-semibold flex items-center justify-center transition-all disabled:opacity-40"
-                        >
-                            Hapus
-                        </button>
-                        <button
-                            type="button"
-                            disabled={processing}
-                            onClick={() => handleDigitPress('0')}
-                            className="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 active:scale-95 text-slate-800 text-lg font-bold flex items-center justify-center transition-all disabled:opacity-40"
-                        >
-                            0
-                        </button>
-                        <button
-                            type="button"
-                            disabled={processing || pin.length === 0}
-                            onClick={handleBackspace}
-                            aria-label="Hapus satu digit"
-                            className="h-12 rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-600 flex items-center justify-center transition-all disabled:opacity-40"
-                        >
-                            <Delete size={18} />
-                        </button>
+                        </form>
                     </div>
-
-                    <form onSubmit={handleSubmit} className="w-full mt-4">
-                        <Button
-                            type="submit"
-                            disabled={processing || pin.length !== 6}
-                            className="w-full rounded-xl shadow-md shadow-brand-green/20 min-h-[44px]"
-                        >
-                            {processing ? 'Memverifikasi...' : 'Buka Area Sensitif'}
-                        </Button>
-                    </form>
                 </div>
-
-                {/* Logout Option */}
-                <form method="POST" action={route('logout')} className="mt-4 text-center">
-                    <input type="hidden" name="_token" value={csrfToken} />
-                    <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-slate-600 transition-colors py-1 px-2 rounded-lg hover:bg-slate-100"
-                    >
-                        <LogOut size={13} />
-                        Bukan akun Anda? Keluar
-                    </button>
-                </form>
-                {props.flash?.status && (
-                    <p className="text-xs text-brand-green-dark text-center mt-2 font-medium">{props.flash.status}</p>
-                )}
             </div>
+
+            {props.flash?.status && (
+                <p className="text-xs text-brand-green-dark text-center mt-3 font-medium">{props.flash.status}</p>
+            )}
         </div>
     );
 }

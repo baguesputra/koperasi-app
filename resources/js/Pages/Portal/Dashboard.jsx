@@ -30,6 +30,7 @@ import Nominal, { usePrivasiNominal } from '@/Components/ui/Nominal';
 import PwaInstallPrompt from '@/Components/ui/PwaInstallPrompt';
 import { withIdempotencyKey } from '@/Utils/idempotency';
 import ShuNotifikasiCard from './Partials/ShuNotifikasiCard';
+import PinCodeInput from '@/Components/security/PinCodeInput';
 
 const statusPengajuanLabel = {
     diajukan: {
@@ -1747,24 +1748,25 @@ export default function Dashboard({
                             </div>
 
                             {userHasPin && (
-                                <div>
-                                    <label htmlFor="pin-batal-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                <div className="space-y-1.5">
+                                    <label htmlFor="pin-batal-input" className="block text-xs font-semibold text-slate-700 text-center">
                                         PIN Keamanan (6 Digit) <span className="text-rose-500">*</span>
                                     </label>
-                                    <input
-                                        id="pin-batal-input"
-                                        type="password"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        value={pinBatal}
-                                        onChange={(e) => {
-                                            setPinBatal(e.target.value.replace(/\D/g, '').slice(0, 6));
-                                            setErrorBatal('');
-                                        }}
-                                        placeholder="••••••"
-                                        autoFocus
-                                        className="w-full h-11 text-center text-lg font-mono tracking-[0.5em] rounded-xl border border-slate-300 focus:border-brand-navy focus:ring-2 focus:ring-brand-navy/20"
-                                    />
+                                    <div className="flex justify-center">
+                                        <PinCodeInput
+                                            id="pin-batal-input"
+                                            value={pinBatal}
+                                            onChange={(val) => {
+                                                setPinBatal(val);
+                                                setErrorBatal('');
+                                            }}
+                                            invalid={Boolean(errorBatal)}
+                                            disabled={loadingBatal}
+                                            autoFocus
+                                            size="sm"
+                                            ariaLabel="PIN Keamanan 6 Digit untuk membatalkan pengajuan"
+                                        />
+                                    </div>
                                 </div>
                             )}
 

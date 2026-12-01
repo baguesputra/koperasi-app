@@ -12,6 +12,7 @@ import {
 import Nominal from '@/Components/ui/Nominal';
 import { formatRupiah } from '@/Utils/formatCurrency';
 import { withIdempotencyKey } from '@/Utils/idempotency';
+import PinCodeInput from '@/Components/security/PinCodeInput';
 
 const BANK_POPULER = ['BCA', 'BRI', 'BNI', 'Mandiri', 'BSI', 'CIMB Niaga', 'BTN', 'Permata'];
 
@@ -494,23 +495,24 @@ export default function ShuNotifikasiCard({
                             )}
 
                             {userHasPin && (
-                                <div>
-                                    <label htmlFor="pin-shu-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                <div className="space-y-1.5">
+                                    <label htmlFor="pin-shu-input" className="block text-xs font-semibold text-slate-700 text-center">
                                         PIN Keamanan (6 Digit) <span className="text-rose-500">*</span>
                                     </label>
-                                    <input
-                                        id="pin-shu-input"
-                                        type="password"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        value={pin}
-                                        onChange={(e) => {
-                                            setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
-                                            setErrorMsg('');
-                                        }}
-                                        placeholder="••••••"
-                                        className="w-full h-11 text-center text-lg font-mono tracking-[0.5em] rounded-xl border border-slate-300 focus:border-brand-navy focus:ring-2 focus:ring-brand-navy/20"
-                                    />
+                                    <div className="flex justify-center">
+                                        <PinCodeInput
+                                            id="pin-shu-input"
+                                            value={pin}
+                                            onChange={(val) => {
+                                                setPin(val);
+                                                setErrorMsg('');
+                                            }}
+                                            invalid={Boolean(errorMsg)}
+                                            disabled={submitting}
+                                            size="sm"
+                                            ariaLabel="PIN Keamanan 6 Digit untuk otorisasi penyaluran SHU"
+                                        />
+                                    </div>
                                 </div>
                             )}
 

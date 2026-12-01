@@ -19,6 +19,7 @@ import CurrencyField from '@/Components/ui/CurrencyField';
 import TextField from '@/Components/ui/TextField';
 import { formatRupiah } from '@/Utils/formatCurrency';
 import { withIdempotencyKey } from '@/Utils/idempotency';
+import PinCodeInput from '@/Components/security/PinCodeInput';
 
 const jenisLabel = {
     setor: 'Setoran',
@@ -783,16 +784,16 @@ export default function Index({
 
                             {hasPin && (
                                 <FormField label="PIN Keamanan (6 Digit)" error={tarikForm.errors.pin} required>
-                                    <TextField
-                                        type="password"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        value={tarikForm.data.pin}
-                                        onChange={(e) => tarikForm.setData('pin', e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                        placeholder="••••••"
-                                        className="font-mono tracking-widest"
-                                        required
-                                    />
+                                    <div className="flex justify-center pt-1">
+                                        <PinCodeInput
+                                            value={tarikForm.data.pin}
+                                            onChange={(val) => tarikForm.setData('pin', val)}
+                                            invalid={Boolean(tarikForm.errors.pin)}
+                                            disabled={tarikForm.processing}
+                                            size="sm"
+                                            ariaLabel="PIN Keamanan 6 Digit"
+                                        />
+                                    </div>
                                 </FormField>
                             )}
                         </DrawerSection>

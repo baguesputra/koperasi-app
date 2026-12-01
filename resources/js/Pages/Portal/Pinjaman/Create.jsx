@@ -10,6 +10,7 @@ import CurrencyField from '@/Components/ui/CurrencyField';
 import Nominal, { usePrivasiNominal } from '@/Components/ui/Nominal';
 import { withIdempotencyKey } from '@/Utils/idempotency';
 import { useFeatureTour } from '@/Utils/featureTour';
+import PinCodeInput from '@/Components/security/PinCodeInput';
 
 const focusRing =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green focus-visible:ring-offset-2';
@@ -680,36 +681,37 @@ export default function Create({
                                 </label>
 
                                 {setujuSyarat && (
-                                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
-                                        <div className="flex items-center justify-between">
+                                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
                                             <label htmlFor="pin-transaksi-input" className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                                                 <Lock size={14} className="text-brand-green" />
                                                 PIN Keamanan Transaksi (6 Digit)
                                             </label>
-                                            <span className="text-[11px] text-slate-400">Wajib diisi</span>
+                                            <span className={`text-[11px] font-semibold tabular-nums ${pinTransaksi.length === 6 ? 'text-brand-green-dark' : 'text-slate-500'}`}>
+                                                {pinTransaksi.length}/6
+                                            </span>
                                         </div>
                                         <p className="text-[11px] text-slate-500 leading-relaxed">
                                             Ketik 6 digit PIN akun Anda sebagai tanda tangan dan otorisasi pengesahan pengajuan pinjaman.
                                         </p>
-                                        <input
-                                            id="pin-transaksi-input"
-                                             data-tour="pinjaman-pin"
-                                            type="password"
-                                            inputMode="numeric"
-                                            pattern="[0-9]*"
-                                            maxLength={6}
-                                            value={pinTransaksi}
-                                            onChange={(e) => {
-                                                const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                                                setPinTransaksi(val);
-                                                setPinError('');
-                                            }}
-                                            placeholder="••••••"
-                                            autoFocus
-                                            className="w-full h-12 text-center text-xl font-mono tracking-[0.6em] rounded-xl border border-slate-300 focus:border-brand-green focus:ring-2 focus:ring-brand-green/30 bg-white"
-                                        />
+                                        <div className="flex justify-center pt-1">
+                                            <PinCodeInput
+                                                id="pin-transaksi-input"
+                                                dataTour="pinjaman-pin"
+                                                value={pinTransaksi}
+                                                onChange={(val) => {
+                                                    setPinTransaksi(val);
+                                                    setPinError('');
+                                                }}
+                                                invalid={Boolean(pinError)}
+                                                autoFocus
+                                                size="md"
+                                                accent="green"
+                                                ariaLabel="PIN Keamanan Transaksi 6 Digit"
+                                            />
+                                        </div>
                                         {pinError && (
-                                            <p className="text-xs text-red-600 font-semibold animate-pulse pt-1">
+                                            <p className="text-xs text-rose-600 font-semibold text-center pt-0.5">
                                                 {pinError}
                                             </p>
                                         )}

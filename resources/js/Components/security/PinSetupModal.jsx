@@ -1,16 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import axios from 'axios';
-import { ShieldCheck, Lock, AlertCircle, RefreshCw, Delete, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Lock, AlertCircle, RefreshCw, CheckCircle2, Check } from 'lucide-react';
+import PinCodeInput from '@/Components/security/PinCodeInput';
+import AdaptivePinKeypad from '@/Components/security/AdaptivePinKeypad';
 
 export default function PinSetupModal() {
     const { auth } = usePage().props;
     const user = auth?.user;
 
-    // Hanya tampilkan jika user sudah login tapi belum memiliki PIN
     const mustSetupPin = Boolean(user && !user.has_pin);
 
-    const [step, setStep] = useState(1); // 1 = buat PIN, 2 = konfirmasi PIN
+    const [step, setStep] = useState(1);
     const [pin, setPin] = useState('');
     const [confirmPin, setConfirmPin] = useState('');
     const [loading, setLoading] = useState(false);
@@ -49,14 +50,13 @@ export default function PinSetupModal() {
                     ? 'portal.dashboard'
                     : 'dashboard';
 
-                // Tampilkan konfirmasi sukses sejenak agar user mendapat kepastian, lalu alihkan bersih ke dashboard
-                setTimeout(() => {
-                    window.location.href = route(tujuanRoute, undefined, false);
-                }, 800);
+                window.setTimeout(() => {
+                    router.visit(route(tujuanRoute, undefined, false), { replace: true });
+                }, 250);
             }
         } catch (err) {
             setShake(true);
-            setTimeout(() => setShake(false), 500);
+            window.setTimeout(() => setShake(false), 420);
             const msg =
                 err.response?.data?.errors?.pin?.[0] ||
                 err.response?.data?.message ||
@@ -68,7 +68,7 @@ export default function PinSetupModal() {
         } finally {
             setLoading(false);
         }
-    }, [loading, isSuccess]);
+    }, [loading, isSuccess, user]);
 
     const handleDigitPress = useCallback((digit) => {
         if (loading || isSuccess) return;
@@ -79,12 +79,11 @@ export default function PinSetupModal() {
             if (pin.length >= 6) return;
             const nextVal = pin + digit;
             if (nextVal.length === 6) {
-                // Validasi dini: cegah 6 angka kembar (misal 111111, 000000)
                 if (/^(\d)\1{5}$/.test(nextVal)) {
                     setShake(true);
-                    setTimeout(() => setShake(false), 500);
+                    window.setTimeout(() => setShake(false), 420);
                     setError('PIN terlalu lemah (hindari 6 angka yang sama).');
-                    setPin(''); // Restart isi PIN di Step 1
+                    setPin('');
                     return;
                 }
 
@@ -100,9 +99,9 @@ export default function PinSetupModal() {
             if (nextVal.length === 6) {
                 if (nextVal !== pin) {
                     setShake(true);
-                    setTimeout(() => setShake(false), 500);
+                    window.setTimeout(() => setShake(false), 420);
                     setError('PIN konfirmasi tidak cocok. Silakan ulangi.');
-                    setConfirmPin(''); // Restart isi konfirmasi di Step 2
+                    setConfirmPin('');
                     return;
                 }
                 setConfirmPin(nextVal);
@@ -118,12 +117,10 @@ export default function PinSetupModal() {
 
         if (step === 1) {
             setPin((prev) => prev.slice(0, -1));
+        } else if (confirmPin.length > 0) {
+            setConfirmPin((prev) => prev.slice(0, -1));
         } else {
-            if (confirmPin.length > 0) {
-                setConfirmPin((prev) => prev.slice(0, -1));
-            } else {
-                setStep(1);
-            }
+            setStep(1);
         }
         setError('');
     }, [loading, isSuccess, step, confirmPin]);
@@ -136,11 +133,11 @@ export default function PinSetupModal() {
         setError('');
     }, [loading, isSuccess]);
 
-    // Keyboard listener fisik global agar ketikan desktop tidak tergantung fokus input tak kasat mata
     useEffect(() => {
         if (!mustSetupPin || loading || isSuccess) return undefined;
 
         const handleKeyDown = (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
             if (e.key >= '0' && e.key <= '9') {
@@ -170,141 +167,169 @@ export default function PinSetupModal() {
             role="dialog"
             aria-modal="true"
             aria-label="Atur PIN Keamanan"
-            className="fixed inset-0 z-[99998] bg-slate-950/80 backdrop-blur-md flex flex-col items-center justify-center p-4 select-none overflow-y-auto"
+            className="fixed inset-0 z-[99998] bg-[#0B1527]/75 backdrop-blur-md animate-pin-backdrop flex items-center justify-center p-4 select-none overflow-y-auto"
         >
-            <div className={`w-full max-w-sm bg-white border border-slate-100 rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col items-center text-center transition-transform ${shake ? 'animate-shake' : ''}`}>
-                {isSuccess ? (
-                    <div className="py-6 flex flex-col items-center animate-scale-up">
-                        <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-4 ring-1 ring-emerald-500/20 shadow-sm">
-                            <CheckCircle2 size={36} className="stroke-[2.5]" />
-                        </div>
-                        <h3 className="text-xl font-bold text-slate-800 tracking-tight">
-                            PIN Berhasil Disimpan
-                        </h3>
-                        <p className="text-xs text-slate-500 mt-2 max-w-[240px] leading-relaxed">
-                            PIN keamanan Anda telah aktif. Mempersiapkan portal Anda...
-                        </p>
-                        <div className="mt-5 flex items-center gap-2 text-xs font-medium text-emerald-600">
-                            <RefreshCw size={14} className="animate-spin" />
-                            <span>Mengalihkan ke beranda...</span>
-                        </div>
+            {isSuccess ? (
+                <div className="w-full max-w-[380px] bg-white border border-slate-200/85 rounded-[28px] p-8 shadow-[0_24px_70px_-20px_rgba(15,30,54,0.28)] flex flex-col items-center text-center animate-pin-vault">
+                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-brand-green-dark flex items-center justify-center mb-4 ring-1 ring-emerald-500/20 shadow-sm">
+                        <CheckCircle2 size={36} className="stroke-[2.2]" />
                     </div>
-                ) : (
-                    <>
-                        {/* Icon Header */}
-                        <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-4 shadow-sm ring-1 ring-emerald-500/20">
-                            <ShieldCheck size={28} className="stroke-[2.2]" />
-                        </div>
+                    <h3 className="text-xl font-bold text-[#0F1E36] tracking-tight">
+                        PIN Berhasil Disimpan
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-2 max-w-[250px] leading-relaxed">
+                        PIN keamanan Anda telah aktif. Mempersiapkan portal Anda...
+                    </p>
+                    <div className="mt-5 flex items-center gap-2 text-xs font-medium text-brand-green-dark">
+                        <RefreshCw size={14} className="animate-spin" />
+                        <span>Mengalihkan ke beranda...</span>
+                    </div>
+                </div>
+            ) : (
+                <div className={shake ? 'animate-shake w-full max-w-[720px]' : 'w-full max-w-[720px]'}>
+                    <div className="w-full rounded-[28px] overflow-hidden bg-[#0D1B30] shadow-[0_24px_70px_-20px_rgba(15,30,54,0.35)] grid grid-cols-1 md:grid-cols-[275px_minmax(0,1fr)] animate-pin-vault">
+                        {/* Panel Kiri: Identitas & Panduan Langkah Navy */}
+                        <div className="bg-gradient-to-br from-[#0D1B30] via-[#102340] to-[#143052] text-white p-5 sm:p-6 md:p-8 flex flex-col justify-between items-center text-center relative overflow-hidden">
+                            <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-emerald-400/12 blur-3xl" />
+                            <div className="pointer-events-none absolute -bottom-16 -left-12 w-40 h-40 rounded-full bg-sky-400/8 blur-3xl" />
 
-                        <h3 className="text-xl font-bold text-slate-800 tracking-tight">
-                            {step === 1 ? 'Atur PIN Keamanan' : 'Konfirmasi PIN Anda'}
-                        </h3>
-                        <p className="text-xs text-slate-500 mt-1 max-w-[260px] leading-relaxed">
-                            {step === 1
-                                ? 'Buat 6 digit PIN angka untuk mengunci sesi layar dan verifikasi pengajuan pinjaman.'
-                                : 'Ketik ulang 6 digit PIN yang baru saja Anda buat untuk konfirmasi.'}
-                        </p>
+                            <div className="relative flex flex-col items-center gap-2">
+                                <div className="w-9 h-9 rounded-xl bg-white/10 ring-1 ring-white/15 p-1.5 flex items-center justify-center shrink-0">
+                                    <img src="/images/logo-ui.webp" alt="Koperasi Karya Mandiri" width="24" height="24" className="w-6 h-6 object-contain" />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-xs font-bold tracking-tight text-white">Koperasi Karya Mandiri</p>
+                                    <p className="text-[10px] text-slate-300/80 uppercase tracking-wider">Keamanan Akun</p>
+                                </div>
+                            </div>
 
-                        {/* Indikator Langkah */}
-                        <div className="mt-4 flex items-center gap-1.5">
-                            <span className={`w-2 h-2 rounded-full transition-all ${step === 1 ? 'w-6 bg-emerald-600' : 'bg-slate-300'}`} />
-                            <span className={`w-2 h-2 rounded-full transition-all ${step === 2 ? 'w-6 bg-emerald-600' : 'bg-slate-300'}`} />
-                        </div>
-
-                        {/* Indikator 6 Digit PIN */}
-                        <div className="mt-5 flex items-center justify-center gap-2.5">
-                            {[0, 1, 2, 3, 4, 5].map((idx) => {
-                                const isFilled = currentVal.length > idx;
-                                const isCurrent = currentVal.length === idx;
-                                return (
-                                    <div
-                                        key={idx}
-                                        className={`w-10 h-12 rounded-xl border flex items-center justify-center transition-all duration-200 ${
-                                            isFilled
-                                                ? 'border-emerald-500 bg-emerald-50/50 scale-105 shadow-sm'
-                                                : isCurrent
-                                                ? 'border-emerald-400 bg-white ring-2 ring-emerald-400/30'
-                                                : 'border-slate-200 bg-slate-50/60'
-                                        }`}
-                                    >
-                                        {isFilled ? (
-                                            <div className="w-3.5 h-3.5 rounded-full bg-emerald-600 shadow-sm animate-scale-up" />
-                                        ) : (
-                                            <span className="text-slate-300 text-xs">•</span>
+                            <div className="relative my-5 md:my-6 space-y-4 w-full">
+                                <div className="flex flex-col items-center gap-2.5">
+                                    <div className="w-12 h-12 rounded-2xl bg-white/10 ring-1 ring-white/15 text-emerald-300 flex items-center justify-center shrink-0">
+                                        <ShieldCheck size={24} />
+                                    </div>
+                                    <div className="min-w-0 w-full flex flex-col items-center">
+                                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-300/25 text-emerald-200 text-[10px] font-semibold transition-all duration-200">
+                                            Langkah {step} dari 2
+                                        </span>
+                                        {user?.name && (
+                                            <p className="text-sm font-bold text-white truncate max-w-full mt-1.5">
+                                                {user.name}
+                                            </p>
+                                        )}
+                                        {user?.no_karyawan && (
+                                            <p className="text-[11px] text-slate-300/80 font-mono truncate mt-0.5">
+                                                {user.no_karyawan}
+                                            </p>
                                         )}
                                     </div>
-                                );
-                            })}
-                        </div>
-
-                        {/* Pesan Error / Status */}
-                        <div className="mt-3 min-h-[32px] flex items-center justify-center px-2">
-                            {loading ? (
-                                <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                                    <RefreshCw size={13} className="animate-spin text-emerald-600" />
-                                    Menyimpan PIN Keamanan...
                                 </div>
-                            ) : error ? (
-                                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 animate-pulse">
-                                    <AlertCircle size={14} className="shrink-0" />
-                                    <span>{error}</span>
-                                </div>
-                            ) : (
-                                <p className="text-[11px] text-slate-400">
-                                    {step === 1 ? 'Ketik 6 digit angka (hindari 6 angka kembar)' : 'Ulangi 6 digit angka yang sama'}
-                                </p>
-                            )}
-                        </div>
 
-                        {/* Touch Keypad */}
-                        <div className="mt-2 w-full grid grid-cols-3 gap-2 max-w-[260px]">
-                            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => (
-                                <button
-                                    key={digit}
-                                    type="button"
-                                    disabled={loading}
-                                    onClick={() => handleDigitPress(String(digit))}
-                                    className="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 active:scale-95 text-slate-800 text-lg font-bold flex items-center justify-center transition-all disabled:opacity-40"
-                                >
-                                    {digit}
-                                </button>
-                            ))}
-                            <button
-                                type="button"
-                                disabled={loading || (step === 1 && pin.length === 0)}
-                                onClick={handleReset}
-                                className="h-12 rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-500 text-xs font-semibold flex items-center justify-center transition-all disabled:opacity-40"
-                            >
-                                Ulangi
-                            </button>
-                            <button
-                                type="button"
-                                disabled={loading}
-                                onClick={() => handleDigitPress('0')}
-                                className="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 active:scale-95 text-slate-800 text-lg font-bold flex items-center justify-center transition-all disabled:opacity-40"
-                            >
-                                0
-                            </button>
-                            <button
-                                type="button"
-                                disabled={loading || (step === 1 && pin.length === 0)}
-                                onClick={handleBackspace}
-                                aria-label="Hapus satu angka"
-                                className="h-12 rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-600 flex items-center justify-center transition-all disabled:opacity-40"
-                            >
-                                <Delete size={18} />
-                            </button>
-                        </div>
+                                <ol className="hidden md:block space-y-2.5 pt-2 text-xs mx-auto w-fit text-left">
+                                    <li className="flex items-center gap-2.5 transition-all duration-200">
+                                        <span
+                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 transition-all duration-200 ${
+                                                step === 2
+                                                    ? 'bg-emerald-500 text-white'
+                                                    : 'bg-white text-[#102340]'
+                                            }`}
+                                        >
+                                            {step === 2 ? <Check size={12} className="stroke-[2.5]" /> : '1'}
+                                        </span>
+                                        <span className={step === 1 ? 'font-semibold text-white' : 'text-slate-300/80'}>
+                                            Buat 6 digit PIN baru
+                                        </span>
+                                    </li>
+                                    <li className="flex items-center gap-2.5 transition-all duration-200">
+                                        <span
+                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 transition-all duration-200 ${
+                                                step === 2
+                                                    ? 'bg-white text-[#102340]'
+                                                    : 'bg-white/10 text-slate-300 ring-1 ring-white/15'
+                                            }`}
+                                        >
+                                            2
+                                        </span>
+                                        <span className={step === 2 ? 'font-semibold text-white' : 'text-slate-300/70'}>
+                                            Konfirmasi ulang PIN
+                                        </span>
+                                    </li>
+                                </ol>
+                            </div>
 
-                        <div className="mt-4 pt-3 border-t border-slate-100 w-full text-center">
-                            <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1">
-                                <Lock size={11} className="inline text-slate-400" />
-                                Terenkripsi aman &amp; tidak dapat dilihat oleh siapa pun
+                            <p className="relative hidden md:flex items-center justify-center gap-1.5 text-[11px] text-slate-300/80 pt-3.5 border-t border-white/[0.08] w-full">
+                                <Lock size={12} className="text-emerald-300 shrink-0" />
+                                Terenkripsi aman &amp; tidak dilihat siapa pun
                             </p>
                         </div>
-                    </>
-                )}
-            </div>
+
+                        {/* Panel Kanan: Workspace Setup PIN */}
+                        <div className="bg-white rounded-b-[28px] md:rounded-bl-none md:rounded-r-[28px] p-6 sm:p-8 md:p-9 md:min-h-[380px] flex flex-col justify-between text-center">
+                            <div className="my-auto py-1">
+                                <div key={step} className="animate-pin-step">
+                                    <h2 className="text-lg sm:text-xl font-bold text-[#0F1E36] tracking-tight">
+                                        {step === 1 ? 'Atur PIN Keamanan' : 'Konfirmasi PIN Anda'}
+                                    </h2>
+                                    <p className="text-xs text-slate-500 mt-1.5 max-w-[290px] mx-auto leading-relaxed">
+                                        {step === 1
+                                            ? 'Buat 6 digit PIN angka untuk mengunci sesi layar dan otorisasi pengajuan pinjaman.'
+                                            : 'Ketik ulang 6 digit PIN yang baru saja Anda buat untuk konfirmasi.'}
+                                    </p>
+                                </div>
+
+                                <div className="mt-6 flex justify-center">
+                                    <PinCodeInput
+                                        value={currentVal}
+                                        variant="boxes"
+                                        size="lg"
+                                        invalid={Boolean(error)}
+                                        disabled={loading}
+                                        readOnlyKeyboard
+                                        ariaLabel={step === 1 ? 'Buat 6 digit PIN' : 'Konfirmasi 6 digit PIN'}
+                                    />
+                                </div>
+
+                                <div className="mt-3.5 min-h-[30px] flex items-center justify-center px-2">
+                                    {loading ? (
+                                        <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+                                            <RefreshCw size={13} className="animate-spin text-[#0F1E36]" />
+                                            Menyimpan PIN Keamanan...
+                                        </div>
+                                    ) : error ? (
+                                        <div role="alert" className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+                                            <AlertCircle size={14} className="shrink-0" />
+                                            <span>{error}</span>
+                                        </div>
+                                    ) : (
+                                        <p className="text-xs text-slate-500">
+                                            {step === 1 ? 'Hindari 6 angka yang sama (mis. 111111)' : 'Ulangi 6 digit angka yang sama'}
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div className="mt-3 w-full">
+                                    <AdaptivePinKeypad
+                                        onDigit={handleDigitPress}
+                                        onBackspace={handleBackspace}
+                                        onClear={handleReset}
+                                        clearLabel="Ulangi"
+                                        disabled={loading}
+                                        hasValue={step === 2 || pin.length > 0}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="mt-5 pt-4 border-t border-slate-100 w-full flex items-center justify-between gap-3 text-xs">
+                                <div className="flex items-center gap-1.5">
+                                    <span className={`h-1.5 rounded-full transition-all duration-300 ${step === 1 ? 'w-7 bg-[#0F1E36]' : 'w-4 bg-emerald-500'}`} />
+                                    <span className={`h-1.5 rounded-full transition-all duration-300 ${step === 2 ? 'w-7 bg-[#0F1E36]' : 'w-4 bg-slate-200'}`} />
+                                </div>
+                                <span className="text-slate-500">Hindari 6 angka yang sama</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
