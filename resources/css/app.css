@@ -309,3 +309,71 @@ body {
         animation: none;
     }
 }
+
+/* Driver.js Feature Tour Popover Theme (Koperasi Karya Mandiri) */
+.driver-popover {
+    border-radius: 16px !important;
+    border: 1px solid rgba(226, 232, 240, 0.95) !important;
+    box-shadow: 0 20px 44px -12px rgba(15, 30, 54, 0.24) !important;
+    padding: 16px 18px !important;
+    max-width: 330px !important;
+    font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.driver-popover-title {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    color: #0F1E36 !important;
+    letter-spacing: -0.01em !important;
+}
+
+.driver-popover-description {
+    font-size: 12.5px !important;
+    line-height: 1.55 !important;
+    color: #475569 !important;
+    margin-top: 6px !important;
+}
+
+.driver-popover-footer {
+    margin-top: 14px !important;
+}
+
+.driver-popover-progress-text {
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    color: #64748B !important;
+}
+
+.driver-popover-next-btn {
+    background-color: #0F1E36 !important;
+    color: #FFFFFF !important;
+    border: 1px solid #0F1E36 !important;
+    border-radius: 10px !important;
+    padding: 6px 12px !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    text-shadow: none !important;
+}
+
+.driver-popover-next-btn:hover {
+    background-color: #162B4D !important;
+}
+
+.driver-popover-prev-btn {
+    background-color: #FFFFFF !important;
+    color: #334155 !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 10px !important;
+    padding: 6px 12px !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    text-shadow: none !important;
+}
+
+.driver-popover-prev-btn:hover {
+    background-color: #F8FAFC !important;
+}
+
+.driver-popover-close-btn {
+    color: #64748B !important;
+}
