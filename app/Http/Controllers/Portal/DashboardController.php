@@ -385,7 +385,6 @@ class DashboardController extends Controller
             'pesanTerkunciLimit' => $cekTambahLimit['alasan'],
             'statusLimitBadge' => $cekTambahLimit['status_badge'],
             'stateLimitLabel' => $cekTambahLimit['state_label'],
-            'plafonKebijakan' => (float) $cekTambahLimit['plafon_koperasi'],
             'riwayatGabungan' => $riwayatGabungan,
             'tabungan' => $tabunganRingkasan,
             'sukuBungaTabunganAktif' => $sukuBungaTabunganAktif,

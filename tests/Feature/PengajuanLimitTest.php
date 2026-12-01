@@ -269,7 +269,7 @@ class PengajuanLimitTest extends TestCase
         ]);
 
         $response->assertSessionHasErrors([
-            'limit_diminta' => 'Limit Anda telah mencapai batas maksimal kebijakan koperasi (Rp 10.000.000).',
+            'limit_diminta' => 'Limit Anda telah mencapai batas maksimal kebijakan koperasi.',
         ]);
     }
 

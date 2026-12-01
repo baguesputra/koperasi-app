@@ -119,6 +119,7 @@ Route::middleware(['auth', 'permission:portal.akses'])->prefix('portal')->name('
 
         // ------------ Pengajuan Limit ----------------
         Route::get('/pengajuan-limit', [PortalPengajuanLimitController::class, 'create'])->name('pengajuan-limit.create');
+        Route::post('/pengajuan-limit/cek-nominal', [PortalPengajuanLimitController::class, 'cekNominal'])->name('pengajuan-limit.cek-nominal');
         Route::post('/pengajuan-limit', [PortalPengajuanLimitController::class, 'store'])->name('pengajuan-limit.store')->middleware('idempotent');
 
         // ------------ Perubahan Tenor ----------------

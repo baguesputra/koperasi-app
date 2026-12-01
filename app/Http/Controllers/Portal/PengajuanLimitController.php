@@ -7,6 +7,7 @@ use App\Models\PengajuanLimit;
 use App\Models\Pinjaman;
 use App\Services\Pinjaman\EligibilitasPinjamanService;
 use App\Services\Pinjaman\PengajuanLimitService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -46,7 +47,6 @@ class PengajuanLimitController extends Controller
 
         return Inertia::render('Portal/PengajuanLimit/Create', [
             'limitSaatIni' => (float) $cek['limit_saat_ini'],
-            'plafonKebijakan' => (float) $cek['plafon_koperasi'],
             'bolehAjukan' => $cek['boleh'],
             'alasanTerkunci' => $cek['alasan'],
             'statusBadge' => $cek['status_badge'],
@@ -59,6 +59,36 @@ class PengajuanLimitController extends Controller
         return Pinjaman::where('anggota_id', $anggotaId)
             ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara'])
             ->exists();
+    }
+
+    public function cekNominal(Request $request): JsonResponse
+    {
+        $request->validate([
+            'limit_diminta' => ['required', 'numeric', 'min:1'],
+        ]);
+
+        $anggota = auth()->user()->anggota;
+        $limitDiminta = (float) $request->limit_diminta;
+        $limitSaatIni = $this->eligibilitas->limitMaksimal($anggota);
+
+        if ($limitDiminta <= $limitSaatIni) {
+            return response()->json([
+                'valid' => false,
+                'pesan' => 'Harus lebih besar dari limit Anda saat ini (Rp '.number_format($limitSaatIni, 0, ',', '.').').',
+            ]);
+        }
+
+        if ($limitDiminta > $this->eligibilitas->plafonTertinggiKoperasi()) {
+            return response()->json([
+                'valid' => false,
+                'pesan' => 'Nominal yang diajukan melebihi batas kebijakan koperasi.',
+            ]);
+        }
+
+        return response()->json([
+            'valid' => true,
+            'pesan' => null,
+        ]);
     }
 
     public function store(Request $request)

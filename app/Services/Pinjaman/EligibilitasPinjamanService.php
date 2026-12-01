@@ -439,7 +439,7 @@ class EligibilitasPinjamanService
         if ($limitSaatIni >= $plafonMaksimalKoperasi) {
             return [
                 'boleh' => false,
-                'alasan' => 'Limit Anda telah mencapai batas maksimal kebijakan koperasi (Rp '.number_format($plafonMaksimalKoperasi, 0, ',', '.').').',
+                'alasan' => 'Limit Anda telah mencapai batas maksimal kebijakan koperasi.',
                 'status_badge' => 'maksimal',
                 'state_label' => 'Plafon maksimal',
                 'limit_saat_ini' => $limitSaatIni,
