@@ -113,6 +113,7 @@ Route::middleware(['auth', 'permission:portal.akses'])->prefix('portal')->name('
         // ------------ Profile ----------------
         Route::get('/profil', [ProfilController::class, 'index'])->name('profil');
         Route::post('/profil/rekening', [ProfilController::class, 'storeRekening'])->name('profil.rekening.store');
+        Route::put('/profil/rekening/{rekening}', [ProfilController::class, 'updateRekening'])->name('profil.rekening.update');
         Route::put('/profil/rekening/{rekening}/default', [ProfilController::class, 'setDefaultRekening'])->name('profil.rekening.default');
         Route::delete('/profil/rekening/{rekening}', [ProfilController::class, 'destroyRekening'])->name('profil.rekening.destroy');
 

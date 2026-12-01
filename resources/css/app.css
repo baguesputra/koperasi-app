@@ -6,6 +6,10 @@
 @tailwind components;
 @tailwind utilities;
 
+html {
+    scrollbar-gutter: stable;
+}
+
 html,
 body,
 #app {
@@ -275,13 +279,33 @@ body {
     animation: pin-caret-blink 1.1s ease-in-out infinite;
 }
 
+@keyframes portal-sheet-in {
+    0% { opacity: 0; transform: translateY(24px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+
+.animate-portal-sheet {
+    animation: portal-sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes portal-modal-in {
+    0% { opacity: 0; transform: scale(0.97) translateY(8px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-portal-modal {
+    animation: portal-modal-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .animate-shake,
     .animate-scale-up,
     .animate-pin-backdrop,
     .animate-pin-vault,
     .animate-pin-step,
-    .animate-pin-caret {
+    .animate-pin-caret,
+    .animate-portal-sheet,
+    .animate-portal-modal {
         animation: none;
     }
 }
