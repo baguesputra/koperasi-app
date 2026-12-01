@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Portal;
 
 use App\Http\Controllers\Controller;
 use App\Models\Angsuran;
+use App\Models\ShuDetail;
+use App\Models\ShuPeriode;
+use App\Services\Keuangan\ShuService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -152,6 +155,52 @@ class RiwayatController extends Controller
             $totalBungaTabungan = (float) $tabunganBunga->sum('bunga_bersih');
         }
 
+        $riwayatShuDetails = ShuDetail::query()
+            ->where('anggota_id', $anggota->id)
+            ->where('shu_bersih', '>', 0)
+            ->whereHas('periode', fn ($q) => $q->where('status', 'final'))
+            ->with(['periode', 'batch'])
+            ->orderByDesc(
+                ShuPeriode::select('tahun_buku')
+                    ->whereColumn('shu_periode.id', 'shu_detail.shu_periode_id')
+                    ->limit(1)
+            )
+            ->get();
+
+        foreach ($riwayatShuDetails as $detail) {
+            if ($detail->pilihan_anggota === 'belum' && $detail->periode?->lewatBatasPilihan()) {
+                app(ShuService::class)->terapkanDefaultLewatBatas($detail->periode);
+                $detail->refresh();
+            }
+        }
+
+        $riwayatShu = $riwayatShuDetails->map(fn (ShuDetail $d) => [
+            'detail_id' => $d->id,
+            'tahun_buku' => (int) $d->periode->tahun_buku,
+            'shu_modal' => (float) $d->shu_modal,
+            'shu_transaksi' => (float) $d->shu_transaksi,
+            'shu_bruto' => (float) $d->shu_bruto,
+            'shu_bersih' => (float) $d->shu_bersih,
+            'pilihan_anggota' => $d->pilihan_anggota,
+            'pilihan_otomatis' => (bool) $d->pilihan_otomatis,
+            'dipilih_pada' => $d->dipilih_pada?->locale('id')->translatedFormat('d F Y'),
+            'status_bayar' => $d->status_bayar,
+            'metode_penyaluran' => $d->metode_penyaluran,
+            'tanggal_penyaluran' => $d->tanggal_penyaluran?->locale('id')->translatedFormat('d F Y'),
+            'rekening_bank' => $d->rekening_bank,
+            'rekening_nomor' => $d->rekening_nomor,
+            'rekening_atas_nama' => $d->rekening_atas_nama,
+            'kode_batch' => $d->batch?->kode_batch,
+            'batas_pilihan_at' => $d->periode->batas_pilihan_at?->format('Y-m-d'),
+            'batas_pilihan_label' => $d->periode->batas_pilihan_at?->locale('id')->translatedFormat('d F Y'),
+            'lewat_batas_pilihan' => $d->periode->lewatBatasPilihan(),
+        ])->values();
+
+        $rekeningTersimpan = $anggota->rekening()
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get(['id', 'nama_bank', 'no_rekening', 'atas_nama', 'is_default']);
+
         return Inertia::render('Portal/Riwayat', [
             'pinjaman' => $pinjaman,
             'simpanan' => $simpanan,
@@ -162,6 +211,10 @@ class RiwayatController extends Controller
             ] : null,
             'tabunganTransaksi' => $tabunganTransaksi,
             'tabunganBunga' => $tabunganBunga,
+            'riwayatShu' => $riwayatShu,
+            'rekeningTersimpan' => $rekeningTersimpan,
+            'userHasPin' => (bool) auth()->user()->hasPin(),
+            'tabAwal' => $request->query('tab'),
             'daftarBulanTersedia' => $daftarBulanTersedia,
             'bulanFilter' => $bulanFilter,
             'ringkasan' => [

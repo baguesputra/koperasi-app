@@ -18,6 +18,7 @@ import {
     Pencil,
     Plus,
     ShieldCheck,
+    Sparkles,
     Star,
     Trash2,
     X,
@@ -80,7 +81,7 @@ function FieldRingkas({ label, value, mono = false, colSpan = 1, copyKey = null,
     );
 }
 
-export default function Profil({ anggota, rekening = [] }) {
+export default function Profil({ anggota, rekening = [], shuTerbaru = null }) {
     const { auth, flash } = usePage().props;
     const { lockScreen } = usePrivacy();
 
@@ -714,7 +715,46 @@ export default function Profil({ anggota, rekening = [] }) {
                         </p>
                     </div>
 
-                    <div className={`grid grid-cols-1 sm:grid-cols-2 ${isPengurus ? 'lg:grid-cols-3' : ''} gap-3`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {shuTerbaru && (
+                            <Link
+                                href={route('portal.riwayat', { tab: 'shu' })}
+                                className="group flex items-center justify-between p-4 rounded-xl border border-slate-200/90 bg-white hover:border-slate-300 transition-colors"
+                            >
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                                        <Sparkles size={18} aria-hidden="true" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <p className="text-sm font-bold text-slate-900 truncate">
+                                                Pembagian SHU {shuTerbaru.tahun_buku}
+                                            </p>
+                                            <span
+                                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                                    shuTerbaru.butuh_aksi
+                                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                        : shuTerbaru.status_bayar === 'sudah'
+                                                            ? 'bg-emerald-50 text-brand-green-dark border-emerald-200'
+                                                            : 'bg-sky-50 text-sky-700 border-sky-200'
+                                                }`}
+                                            >
+                                                {shuTerbaru.butuh_aksi
+                                                    ? 'Pilih Sekarang'
+                                                    : shuTerbaru.status_bayar === 'sudah'
+                                                        ? 'Sudah Disalurkan'
+                                                        : 'Menunggu Cair'}
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-slate-500 mt-0.5 truncate">
+                                            Lihat rincian &amp; atur penyaluran SHU Anda
+                                        </p>
+                                    </div>
+                                </div>
+                                <ChevronRight size={16} className="text-slate-400 group-hover:text-slate-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+                            </Link>
+                        )}
+
                         <button
                             type="button"
                             onClick={() => window.dispatchEvent(new CustomEvent('open-panduan'))}

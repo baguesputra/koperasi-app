@@ -1,11 +1,13 @@
 import AnggotaLayout from '@/Layouts/AnggotaLayout';
-import { Head, router, Link } from '@inertiajs/react';
+import { Head, router, Link, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import {
     ChevronDown, CheckCircle2, Clock, XCircle, ArrowLeft,
-    HandCoins, PiggyBank, TrendingUp, Eye, EyeOff, Wallet, ArrowDownCircle, ArrowUpCircle, Percent,
+    HandCoins, PiggyBank, TrendingUp, Eye, EyeOff, Wallet, ArrowDownCircle, ArrowUpCircle, Percent, Sparkles, X,
 } from 'lucide-react';
+import Card from '@/Components/ui/Card';
 import Nominal, { usePrivasiNominal } from '@/Components/ui/Nominal';
+import ShuNotifikasiCard from '@/Pages/Portal/Partials/ShuNotifikasiCard';
 
 const statusLabel = {
     diajukan: 'Diajukan',
@@ -51,12 +53,24 @@ export default function Riwayat({
     tabunganRekening = null,
     tabunganTransaksi = [],
     tabunganBunga = [],
+    riwayatShu = [],
+    rekeningTersimpan = [],
+    userHasPin = false,
+    tabAwal = null,
     daftarBulanTersedia,
     bulanFilter,
     ringkasan,
 }) {
-    const [tab, setTab] = useState('pinjaman');
+    const { auth, flash } = usePage().props;
+    const [tab, setTab] = useState(() => (
+        ['pinjaman', 'simpanan', 'tabungan', 'shu'].includes(tabAwal) ? tabAwal : 'pinjaman'
+    ));
+    const [statusDitutup, setStatusDitutup] = useState(false);
     const [nominalTampil, alihNominal] = usePrivasiNominal();
+
+    const adaShuButuhAksi = riwayatShu.some(
+        (s) => s.status_bayar !== 'sudah' && (s.pilihan_anggota === 'belum' || (s.pilihan_anggota === 'cairkan' && !s.rekening_nomor))
+    );
 
     const eyeAction = (
         <button
@@ -127,6 +141,26 @@ export default function Riwayat({
             </div>
 
             {/* Tab */}
+            {flash?.status && !statusDitutup && (
+                <div
+                    role="status"
+                    className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex items-center justify-between gap-3 text-sm font-semibold text-emerald-900"
+                >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <CheckCircle2 size={17} className="text-brand-green-dark shrink-0" aria-hidden="true" />
+                        <span>{flash.status}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setStatusDitutup(true)}
+                        aria-label="Tutup pemberitahuan"
+                        className="p-1 rounded-lg text-emerald-700 hover:bg-emerald-100 shrink-0 cursor-pointer"
+                    >
+                        <X size={15} />
+                    </button>
+                </div>
+            )}
+
             <div className="flex items-stretch gap-1 mb-5 bg-slate-100 p-1 rounded-xl w-full sm:w-fit overflow-x-auto">
                 <button
                     onClick={() => setTab('pinjaman')}
@@ -152,6 +186,17 @@ export default function Riwayat({
                 >
                     Tabungan
                 </button>
+                <button
+                    onClick={() => setTab('shu')}
+                    className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        tab === 'shu' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'
+                    }`}
+                >
+                    <span>SHU</span>
+                    {adaShuButuhAksi && (
+                        <span className="w-2 h-2 rounded-full bg-amber-500" aria-label="Perlu pilihan" />
+                    )}
+                </button>
             </div>
 
             {tab === 'pinjaman' && <RiwayatPinjaman pinjaman={pinjaman} nominalTampil={nominalTampil} />}
@@ -170,6 +215,16 @@ export default function Riwayat({
                     bunga={tabunganBunga}
                     totalBunga={ringkasan.total_bunga_tabungan ?? 0}
                     nominalTampil={nominalTampil}
+                />
+            )}
+            {tab === 'shu' && (
+                <RiwayatShu
+                    riwayatShu={riwayatShu}
+                    rekeningTersimpan={rekeningTersimpan}
+                    tabungan={tabunganRekening}
+                    userHasPin={userHasPin}
+                    nominalTampil={nominalTampil}
+                    defaultAtasNama={auth?.user?.name ?? ''}
                 />
             )}
         </AnggotaLayout>
@@ -497,6 +552,110 @@ function RiwayatTabungan({ rekening, transaksi = [], bunga = [], totalBunga = 0,
                             </div>
                         </div>
                     ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function RiwayatShu({
+    riwayatShu = [],
+    rekeningTersimpan = [],
+    tabungan = null,
+    userHasPin = false,
+    nominalTampil = false,
+    defaultAtasNama = '',
+}) {
+    if (riwayatShu.length === 0) {
+        return (
+            <Card padding="lg" className="text-center py-10">
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto mb-3">
+                    <Sparkles size={22} aria-hidden="true" />
+                </div>
+                <p className="text-sm font-bold text-slate-800">Belum Ada Riwayat Pembagian SHU</p>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
+                    Riwayat pembagian Sisa Hasil Usaha tahunan Anda akan tercatat di sini setelah periode buku disahkan.
+                </p>
+            </Card>
+        );
+    }
+
+    const shuTerbaruBelumSelesai = riwayatShu.find((s) => s.status_bayar !== 'sudah') ?? null;
+    const arsipShu = shuTerbaruBelumSelesai
+        ? riwayatShu.filter((s) => s.detail_id !== shuTerbaruBelumSelesai.detail_id)
+        : riwayatShu;
+
+    return (
+        <div className="space-y-4">
+            {shuTerbaruBelumSelesai && (
+                <ShuNotifikasiCard
+                    shuAnggota={shuTerbaruBelumSelesai}
+                    rekeningTersimpan={rekeningTersimpan}
+                    tabungan={tabungan}
+                    userHasPin={userHasPin}
+                    nominalTampil={nominalTampil}
+                    variant="full"
+                    defaultAtasNama={defaultAtasNama}
+                />
+            )}
+
+            {arsipShu.length > 0 && (
+                <div className="space-y-3">
+                    {arsipShu.map((item) => {
+                        const ditabungkan = item.status_bayar === 'sudah' && item.metode_penyaluran === 'tabungan';
+                        const badgeCls = item.status_bayar === 'sudah'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-sky-50 text-sky-700 border-sky-200';
+                        const badgeText = ditabungkan
+                            ? 'Masuk Tabungan'
+                            : item.status_bayar === 'sudah'
+                                ? 'Sudah Dicairkan'
+                                : 'Menunggu Pencairan';
+
+                        return (
+                            <Card key={item.detail_id} padding="lg">
+                                <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-slate-100">
+                                    <div>
+                                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                            Tahun Buku {item.tahun_buku}
+                                        </p>
+                                        <p className="text-xl font-extrabold text-[#0F1E36] tabular-nums mt-1">
+                                            <Nominal nilai={item.shu_bersih} tampil={nominalTampil} />
+                                        </p>
+                                    </div>
+                                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${badgeCls}`}>
+                                        {item.status_bayar === 'sudah' && <CheckCircle2 size={12} aria-hidden="true" />}
+                                        {badgeText}
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3.5 text-xs">
+                                    <div>
+                                        <p className="text-slate-500">Jasa Simpanan</p>
+                                        <p className="font-bold text-slate-800 tabular-nums mt-0.5">
+                                            <Nominal nilai={item.shu_modal} tampil={nominalTampil} />
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-slate-500">Jasa Pinjaman</p>
+                                        <p className="font-bold text-slate-800 tabular-nums mt-0.5">
+                                            <Nominal nilai={item.shu_transaksi} tampil={nominalTampil} />
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-slate-500">Tujuan / Tanggal Salur</p>
+                                        <p className="font-semibold text-slate-800 mt-0.5">
+                                            {ditabungkan
+                                                ? `Tabungan (${item.tanggal_penyaluran || '-'})`
+                                                : item.metode_penyaluran === 'tunai'
+                                                    ? `Tunai (${item.tanggal_penyaluran || '-'})`
+                                                    : `${item.rekening_bank ?? '-'} ${item.rekening_nomor ?? ''} (${item.tanggal_penyaluran || '-'})`}
+                                        </p>
+                                    </div>
+                                </div>
+                            </Card>
+                        );
+                    })}
                 </div>
             )}
         </div>

@@ -253,7 +253,6 @@ export default function Dashboard({
     pesanTerkunciLimit: propPesanTerkunciLimit,
     statusLimitBadge: propStatusLimitBadge,
     stateLimitLabel: propStateLimitLabel,
-    plafonKebijakan,
     riwayatGabungan,
     tabungan = null,
     sukuBungaTabunganAktif = 2,
@@ -739,14 +738,6 @@ export default function Dashboard({
                     </div>
                 </section>
 
-                <ShuNotifikasiCard
-                    shuAnggota={shuAnggota}
-                    rekeningTersimpan={rekeningTersimpan}
-                    tabungan={tabungan}
-                    userHasPin={userHasPin}
-                    nominalTampil={nominalTampil}
-                />
-
                 {/* =================================================
                     ACTION TOOLBAR
                 ================================================== */}
@@ -921,6 +912,16 @@ export default function Dashboard({
                         <span className="pd-action__flag">Buka</span>
                     </button>
                 </nav>
+
+                <ShuNotifikasiCard
+                    shuAnggota={shuAnggota}
+                    rekeningTersimpan={rekeningTersimpan}
+                    tabungan={tabungan}
+                    userHasPin={userHasPin}
+                    nominalTampil={nominalTampil}
+                    variant="slim"
+                    defaultAtasNama={anggota?.nama ?? ''}
+                />
 
                 {/* =================================================
                     STATUS STRIP — only the conditions that are true

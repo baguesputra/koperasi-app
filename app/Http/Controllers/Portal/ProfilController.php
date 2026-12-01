@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Portal;
 use App\Http\Controllers\Controller;
 use App\Models\Anggota;
 use App\Models\RekeningAnggota;
+use App\Models\ShuDetail;
+use App\Models\ShuPeriode;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,6 +19,30 @@ class ProfilController extends Controller
     {
         $anggota = auth()->user()->anggota;
         $anggota->loadMissing(['perusahaan', 'departemen', 'divisiMaster', 'jabatanMaster']);
+
+        $shuTerbaruDetail = ShuDetail::query()
+            ->where('anggota_id', $anggota->id)
+            ->where('shu_bersih', '>', 0)
+            ->whereHas('periode', fn ($q) => $q->where('status', 'final'))
+            ->with('periode')
+            ->orderByDesc(
+                ShuPeriode::select('tahun_buku')
+                    ->whereColumn('shu_periode.id', 'shu_detail.shu_periode_id')
+                    ->limit(1)
+            )
+            ->first();
+
+        $shuTerbaru = $shuTerbaruDetail ? [
+            'tahun_buku' => (int) $shuTerbaruDetail->periode->tahun_buku,
+            'shu_bersih' => (float) $shuTerbaruDetail->shu_bersih,
+            'status_bayar' => $shuTerbaruDetail->status_bayar,
+            'pilihan_anggota' => $shuTerbaruDetail->pilihan_anggota,
+            'metode_penyaluran' => $shuTerbaruDetail->metode_penyaluran,
+            'tanggal_penyaluran' => $shuTerbaruDetail->tanggal_penyaluran?->locale('id')->translatedFormat('d F Y'),
+            'butuh_aksi' => $shuTerbaruDetail->status_bayar !== 'sudah'
+                && ($shuTerbaruDetail->pilihan_anggota === 'belum'
+                    || ($shuTerbaruDetail->pilihan_anggota === 'cairkan' && empty($shuTerbaruDetail->rekening_nomor))),
+        ] : null;
 
         return Inertia::render('Portal/Profil', [
             'anggota' => [
@@ -45,6 +71,7 @@ class ProfilController extends Controller
                 ->orderByDesc('is_default')
                 ->orderBy('id')
                 ->get(['id', 'nama_bank', 'no_rekening', 'atas_nama', 'is_default']),
+            'shuTerbaru' => $shuTerbaru,
         ]);
     }
 
