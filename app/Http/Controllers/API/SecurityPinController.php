@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Services\Security\PinSecurityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 
 class SecurityPinController extends Controller
 {
@@ -54,7 +53,7 @@ class SecurityPinController extends Controller
             'old_pin.size' => 'PIN lama harus 6 digit angka.',
         ]);
 
-        if ($user->hasPin() && ! Hash::check((string) $request->old_pin, (string) $user->pin)) {
+        if ($user->hasPin() && ! $this->pinService->checkPin((string) $request->old_pin, (string) $user->pin)) {
             return response()->json([
                 'status' => 'failed',
                 'message' => 'PIN lama tidak sesuai.',

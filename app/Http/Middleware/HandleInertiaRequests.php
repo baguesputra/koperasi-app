@@ -33,28 +33,39 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
-        $permissions = null;
+        $cachedPermissions = null;
 
-        if ($user) {
-            $user->loadMissing('anggota');
-            $permissions = $user->getAllPermissions()->pluck('name');
-        }
+        $resolvePermissions = static function () use ($user, &$cachedPermissions) {
+            if (! $user) {
+                return null;
+            }
+
+            return $cachedPermissions ??= $user->getAllPermissions()->pluck('name');
+        };
 
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $user ? [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'roles' => $user->getRoleNames(),
-                    'permissions' => $permissions,
-                    'anggota_status' => $user->anggota?->status,
-                    'foto_url' => $user->anggota?->foto_url,
-                    'has_pin' => $user->hasPin(),
-                    'jabatan_pengawas' => $user->levelPengawas(),
-                    'label_jabatan_pengawas' => $user->labelJabatanPengawas(),
-                ] : null,
+                'user' => function () use ($user, $resolvePermissions) {
+                    if (! $user) {
+                        return null;
+                    }
+
+                    $user->loadMissing('anggota');
+
+                    return [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'roles' => $user->getRoleNames(),
+                        'permissions' => $resolvePermissions(),
+                        'anggota_status' => $user->anggota?->status,
+                        'foto_url' => $user->anggota?->foto_url,
+                        'has_pin' => $user->hasPin(),
+                        'jabatan_pengawas' => $user->levelPengawas(),
+                        'label_jabatan_pengawas' => $user->labelJabatanPengawas(),
+                    ];
+                },
             ],
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
@@ -70,7 +81,8 @@ class HandleInertiaRequests extends Middleware
                 3600,
                 fn () => SettingChipNominal::dikelompokkan()
             ),
-            'notifications' => function () use ($user, $permissions) {
+            'notifications' => function () use ($user, $resolvePermissions) {
+                $permissions = $resolvePermissions();
                 if (! $user || ! $permissions) {
                     return [];
                 }

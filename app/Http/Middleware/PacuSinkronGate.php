@@ -12,15 +12,29 @@ class PacuSinkronGate
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $respon = $next($request);
+        return $next($request);
+    }
 
+    /**
+     * Jalankan sinkron scheduler/queue setelah response dikirim ke browser agar tidak memblokir request user.
+     */
+    public function terminate(Request $request, Response $response): void
+    {
         if (app()->runningInConsole() || app()->runningUnitTests()) {
-            return $respon;
+            return;
+        }
+
+        if (! $request->isMethod('GET') || $request->expectsJson()) {
+            return;
+        }
+
+        if ($request->is('security/pin/*', 'confirm-password')) {
+            return;
         }
 
         try {
             if (Cache::get('gate_tick_at', 0) > now()->subMinute()->timestamp) {
-                return $respon;
+                return;
             }
             Cache::put('gate_tick_at', now()->timestamp, 120);
 
@@ -28,7 +42,5 @@ class PacuSinkronGate
             Artisan::call('queue:work', ['--once' => true, '--sleep' => 0, '--tries' => 1]);
         } catch (\Throwable) {
         }
-
-        return $respon;
     }
 }

@@ -16,12 +16,83 @@ class PinSecurityService
 
     public const LOCKOUT_MINUTES = 15;
 
+    public const HASH_PREFIX = 'hmac256$';
+
+    /**
+     * Ambil pepper server untuk hashing PIN (wajib non-kosong).
+     */
+    private static function pepper(): string
+    {
+        $pepper = (string) (config('app.pin_pepper') ?: config('app.key'));
+        if ($pepper === '') {
+            throw new \RuntimeException('Kunci enkripsi aplikasi (PIN_PEPPER / APP_KEY) belum dikonfigurasi.');
+        }
+
+        return $pepper;
+    }
+
+    /**
+     * Hash PIN 6 digit menggunakan HMAC-SHA256 + salt acak 128-bit + pepper server.
+     */
+    public static function hashPin(string $pin): string
+    {
+        $salt = bin2hex(random_bytes(16));
+        $digest = hash_hmac('sha256', $salt.'|'.$pin, self::pepper());
+
+        return self::HASH_PREFIX.$salt.'$'.$digest;
+    }
+
+    /**
+     * Deteksi apakah string sudah berupa hash PIN (HMAC-SHA256 maupun bcrypt/argon2 legacy).
+     */
+    public static function isHashedPin(string $value): bool
+    {
+        if (str_starts_with($value, self::HASH_PREFIX)) {
+            $parts = explode('$', $value);
+
+            return count($parts) === 3 && preg_match('/^[0-9a-f]{32}$/', $parts[1]) === 1 && preg_match('/^[0-9a-f]{64}$/', $parts[2]) === 1;
+        }
+
+        return Hash::info($value)['algoName'] !== 'unknown';
+    }
+
+    /**
+     * Cek apakah hash PIN lama perlu di-upgrade ke format HMAC-SHA256.
+     */
+    public function needsRehash(?string $storedHash): bool
+    {
+        return ! empty($storedHash) && ! str_starts_with($storedHash, self::HASH_PREFIX);
+    }
+
+    /**
+     * Verifikasi PIN polos terhadap hash tersimpan (mendukung HMAC-SHA256 & legacy Hash).
+     */
+    public function checkPin(string $plainPin, ?string $storedHash): bool
+    {
+        if (empty($storedHash)) {
+            return false;
+        }
+
+        if (str_starts_with($storedHash, self::HASH_PREFIX)) {
+            $parts = explode('$', $storedHash);
+            if (count($parts) !== 3 || $parts[1] === '' || $parts[2] === '') {
+                return false;
+            }
+
+            $expected = hash_hmac('sha256', $parts[1].'|'.$plainPin, self::pepper());
+
+            return hash_equals($parts[2], $expected);
+        }
+
+        return Hash::check($plainPin, $storedHash);
+    }
+
     /**
      * Set up or update a PIN for the user.
      */
     public function setupPin(User $user, string $pin): void
     {
-        $user->pin = $pin;
+        $user->pin = self::hashPin($pin);
         $user->pin_failed_attempts = 0;
         $user->pin_locked_until = null;
         $user->save();
@@ -64,8 +135,18 @@ class PinSecurityService
             ];
         }
 
-        if (Hash::check($pin, $user->pin)) {
-            $user->resetPinFailedAttempts();
+        if ($this->checkPin($pin, (string) $user->pin)) {
+            $updates = [];
+            if ($this->needsRehash((string) $user->pin)) {
+                $updates['pin'] = self::hashPin($pin);
+            }
+            $raw = $user->getAttributes();
+            if (((int) ($raw['pin_failed_attempts'] ?? 0)) !== 0) {
+                $updates['pin_failed_attempts'] = 0;
+            }
+            if ($updates !== []) {
+                $user->update($updates);
+            }
 
             return [
                 'valid' => true,

@@ -3,7 +3,9 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Services\Security\PinSecurityService;
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -48,12 +50,31 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'pin' => 'hashed',
             'pin_failed_attempts' => 'integer',
             'pin_locked_until' => 'datetime',
             'harus_ganti_password' => 'boolean',
             'jabatan_pengawas' => 'integer',
         ];
+    }
+
+    /**
+     * Mutator PIN: hash otomatis dengan HMAC-SHA256 saat diisi plaintext, cegah double-hash.
+     */
+    protected function pin(): Attribute
+    {
+        return Attribute::make(
+            set: function (?string $value): ?string {
+                if ($value === null || $value === '') {
+                    return null;
+                }
+
+                if (PinSecurityService::isHashedPin($value)) {
+                    return $value;
+                }
+
+                return PinSecurityService::hashPin($value);
+            },
+        );
     }
 
     public function levelPengawas(): ?int

@@ -1,5 +1,7 @@
 <?php
 
+use Barryvdh\DomPDF\Facade\Pdf;
+
 return [
 
     /*
@@ -99,6 +101,8 @@ return [
 
     'key' => env('APP_KEY'),
 
+    'pin_pepper' => env('PIN_PEPPER'),
+
     'previous_keys' => [
         ...array_filter(
             explode(',', (string) env('APP_PREVIOUS_KEYS', ''))
@@ -124,6 +128,6 @@ return [
     ],
 
     'aliases' => [
-        'PDF' => Barryvdh\DomPDF\Facade\Pdf::class,
+        'PDF' => Pdf::class,
     ],
 ];

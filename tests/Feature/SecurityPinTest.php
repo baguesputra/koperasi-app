@@ -2,10 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Models\AuditLog;
-use App\Models\Pinjaman;
 use App\Models\User;
+use App\Services\Security\PinSecurityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Permission;
 use Tests\Concerns\MembuatDataUji;
@@ -31,7 +31,8 @@ class SecurityPinTest extends TestCase
 
         $user->refresh();
         $this->assertTrue($user->hasPin());
-        $this->assertTrue(Hash::check('123456', $user->pin));
+        $this->assertStringStartsWith(PinSecurityService::HASH_PREFIX, $user->pin);
+        $this->assertTrue(app(PinSecurityService::class)->checkPin('123456', $user->pin));
     }
 
     public function test_user_can_unlock_screen_with_correct_pin(): void
@@ -166,5 +167,79 @@ class SecurityPinTest extends TestCase
             'aksi' => 'pinjaman_diajukan',
             'user_id' => $anggota->user->id,
         ]);
+    }
+
+    public function test_legacy_bcrypt_pin_verified_and_auto_upgraded_to_hmac(): void
+    {
+        $legacyHash = Hash::make('654321');
+        $user = User::factory()->create([
+            'pin' => $legacyHash,
+            'pin_failed_attempts' => 1,
+        ]);
+
+        $this->assertStringStartsWith('$2y$', $user->pin);
+
+        $response = $this->actingAs($user)->postJson(route('security.pin.verify-unlock'), [
+            'pin' => '654321',
+        ]);
+
+        $response->assertOk()->assertJson(['status' => 'success']);
+
+        $user->refresh();
+        $this->assertEquals(0, $user->pin_failed_attempts);
+        $this->assertStringStartsWith(PinSecurityService::HASH_PREFIX, $user->pin);
+        $this->assertTrue(app(PinSecurityService::class)->checkPin('654321', $user->pin));
+    }
+
+    public function test_user_can_change_hmac_pin_with_valid_old_pin(): void
+    {
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('112233'),
+        ]);
+
+        $this->actingAs($user)->postJson(route('security.pin.setup'), [
+            'old_pin' => '000000',
+            'pin' => '445566',
+            'pin_confirmation' => '445566',
+        ])->assertStatus(422)->assertJsonValidationErrors('old_pin');
+
+        $this->actingAs($user)->postJson(route('security.pin.setup'), [
+            'old_pin' => '112233',
+            'pin' => '445566',
+            'pin_confirmation' => '445566',
+        ])->assertOk()->assertJson(['status' => 'success']);
+
+        $user->refresh();
+        $this->assertStringStartsWith(PinSecurityService::HASH_PREFIX, $user->pin);
+        $this->assertTrue(app(PinSecurityService::class)->checkPin('445566', $user->pin));
+        $this->assertFalse(app(PinSecurityService::class)->checkPin('112233', $user->pin));
+    }
+
+    public function test_verify_unlock_skips_eager_inertia_queries_and_unnecessary_user_update(): void
+    {
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('123456'),
+            'pin_failed_attempts' => 0,
+        ]);
+
+        $this->actingAs($user);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+
+        $this->postJson(route('security.pin.verify-unlock'), [
+            'pin' => '123456',
+        ])->assertOk()->assertJson(['status' => 'success']);
+
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+
+        $this->assertFalse(
+            $queries->contains(fn (string $sql) => str_contains($sql, 'model_has_permissions') || str_contains($sql, 'model_has_roles')),
+            'HandleInertiaRequests permission/role queries ran on JSON verify-unlock endpoint.'
+        );
+        $this->assertFalse(
+            $queries->contains(fn (string $sql) => preg_match('/^\s*update\s+[`"\[]?users[`"\]]?/i', $sql) === 1),
+            'Unnecessary UPDATE users query ran when PIN hash was already HMAC and failed_attempts was 0.'
+        );
     }
 }

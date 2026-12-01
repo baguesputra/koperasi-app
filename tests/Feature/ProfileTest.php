@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\RekeningAnggota;
 use App\Models\User;
+use App\Services\Security\PinSecurityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -116,7 +117,9 @@ class ProfileTest extends TestCase
             ->assertOk()
             ->assertJson(['status' => 'success']);
 
-        $this->assertTrue(Hash::check('135791', $user->fresh()->pin));
+        $freshPin = $user->fresh()->pin;
+        $this->assertStringStartsWith(PinSecurityService::HASH_PREFIX, $freshPin);
+        $this->assertTrue(app(PinSecurityService::class)->checkPin('135791', $freshPin));
     }
 
     public function test_pengawas_memiliki_profil_anggota_aktif_dan_bisa_membuka_portal_anggota(): void
