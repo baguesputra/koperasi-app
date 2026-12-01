@@ -32,12 +32,28 @@ class RiwayatController extends Controller
                 ->get()
                 ->groupBy('pengajuan_percepatan_id');
 
+        $hariIni = now()->startOfDay();
+
         $pinjaman = $daftarPinjaman
-            ->map(function ($p) use ($jadwalLamaMap) {
+            ->map(function ($p) use ($jadwalLamaMap, $hariIni) {
+                $jadwalAktif = $p->jadwalAktif()->values();
+                $angsuranLunas = $jadwalAktif->where('status', 'lunas');
+                $angsuranBelum = $jadwalAktif->where('status', 'belum_bayar');
+                $sisaTagihan = round((float) $angsuranBelum->sum('total_bayar'), 2);
+                $totalTerbayar = round((float) $angsuranLunas->sum('total_bayar'), 2);
+                $jumlahTerlambat = $p->status === 'aktif'
+                    ? $angsuranBelum->filter(fn ($a) => $a->tanggal_jatuh_tempo && $a->tanggal_jatuh_tempo->lt($hariIni))->count()
+                    : 0;
+                $cicilanBerikutnya = $p->status === 'aktif'
+                    ? $angsuranBelum->sortBy('cicilan_ke')->first()
+                    : null;
+
                 return [
                     'id' => $p->id,
+                    'nomor_dokumen' => $p->nomor_dokumen,
                     'nominal' => (float) $p->nominal,
                     'tenor_bulan' => $p->tenor_bulan,
+                    'persentase_bunga' => (float) $p->persentase_bunga,
                     'nominal_diminta' => (float) ($p->nominal_diminta ?? $p->nominal),
                     'tenor_diminta' => $p->tenor_diminta ?? $p->tenor_bulan,
                     'nominal_disetujui_bendahara' => $p->nominal_disetujui_bendahara !== null ? (float) $p->nominal_disetujui_bendahara : null,
@@ -58,12 +74,31 @@ class RiwayatController extends Controller
                         'no_rekening' => $p->snapshot_no_rekening,
                         'atas_nama' => $p->snapshot_atas_nama,
                     ],
+                    'catatan_admin' => $p->catatan_admin,
                     'catatan_bendahara' => $p->catatan_bendahara,
                     'catatan_ketua' => $p->catatan_ketua,
-                    'angsuran' => $p->jadwalAktif()->values()->map(fn ($a) => [
+                    'catatan_pencairan' => $p->catatan_pencairan,
+                    'lunas_cicilan' => $angsuranLunas->count(),
+                    'total_cicilan' => $jadwalAktif->count(),
+                    'sisa_tagihan' => $sisaTagihan,
+                    'total_terbayar' => $totalTerbayar,
+                    'jumlah_terlambat' => $jumlahTerlambat,
+                    'cicilan_berikutnya' => $cicilanBerikutnya ? [
+                        'cicilan_ke' => $cicilanBerikutnya->cicilan_ke,
+                        'total_bayar' => (float) $cicilanBerikutnya->total_bayar,
+                        'tanggal_jatuh_tempo' => $cicilanBerikutnya->tanggal_jatuh_tempo->format('d M Y'),
+                        'terlambat' => $cicilanBerikutnya->tanggal_jatuh_tempo->lt($hariIni),
+                    ] : null,
+                    'angsuran' => $jadwalAktif->map(fn ($a) => [
                         'cicilan_ke' => $a->cicilan_ke,
+                        'nominal_pokok' => (float) $a->nominal_pokok,
+                        'nominal_bunga' => (float) $a->nominal_bunga,
                         'total_bayar' => (float) $a->total_bayar,
                         'status' => $a->status,
+                        'terlambat' => $p->status === 'aktif'
+                            && $a->status === 'belum_bayar'
+                            && $a->tanggal_jatuh_tempo !== null
+                            && $a->tanggal_jatuh_tempo->lt($hariIni),
                         'tanggal_jatuh_tempo' => $a->tanggal_jatuh_tempo->format('d M Y'),
                         'tanggal_konfirmasi_bayar' => $a->tanggal_konfirmasi_bayar?->format('d M Y'),
                     ]),
@@ -86,28 +121,35 @@ class RiwayatController extends Controller
 
         $bulanFilter = $request->input('bulan');
 
-        $querySimpanan = $anggota->simpanan()->whereIn('jenis', ['wajib', 'pokok'])->latest('tanggal_input');
-        if ($bulanFilter) {
-            $querySimpanan->where('bulan_periode', $bulanFilter);
-        }
+        $semuaSimpanan = $anggota->simpanan()
+            ->whereIn('jenis', ['wajib', 'pokok'])
+            ->latest('tanggal_input')
+            ->latest('id')
+            ->get();
 
-        $simpanan = $querySimpanan->get()->map(fn ($s) => [
+        $simpanan = $semuaSimpanan->map(fn ($s) => [
+            'id' => $s->id,
             'jenis' => $s->jenis,
             'jumlah' => (float) $s->jumlah,
             'bulan_periode' => $s->bulan_periode,
             'tanggal_input' => $s->tanggal_input->format('d M Y'),
-        ]);
+        ])->values();
 
-        $daftarBulanTersedia = $anggota->simpanan()
-            ->select('bulan_periode')
-            ->distinct()
-            ->orderByDesc('bulan_periode')
-            ->pluck('bulan_periode');
+        $daftarBulanTersedia = $semuaSimpanan
+            ->pluck('bulan_periode')
+            ->filter()
+            ->unique()
+            ->sortDesc()
+            ->values();
 
-        // Ringkasan
-        $totalPinjamanDiajukan = $anggota->pinjaman()->count();
-        $totalPinjamanLunas = $anggota->pinjaman()->where('status', 'lunas')->count();
-        $totalSimpananTerkumpul = $anggota->simpanan()->whereIn('jenis', ['pokok', 'wajib'])->sum('jumlah');
+        // Ringkasan dihitung dari koleksi yang sudah dimuat (0 query tambahan)
+        $totalPinjamanDiajukan = $daftarPinjaman->count();
+        $totalPinjamanLunas = $daftarPinjaman->where('status', 'lunas')->count();
+        $totalPinjamanAktif = $daftarPinjaman->where('status', 'aktif')->count();
+        $sisaPinjamanAktif = round((float) $pinjaman->where('status', 'aktif')->sum('sisa_tagihan'), 2);
+        $totalSimpananPokok = round((float) $semuaSimpanan->where('jenis', 'pokok')->sum('jumlah'), 2);
+        $totalSimpananWajib = round((float) $semuaSimpanan->where('jenis', 'wajib')->sum('jumlah'), 2);
+        $totalSimpananTerkumpul = round($totalSimpananPokok + $totalSimpananWajib, 2);
 
         $rekeningTabungan = $anggota->rekeningTabungan()
             ->whereIn('status', ['aktif', 'diajukan', 'ditutup'])
@@ -220,9 +262,16 @@ class RiwayatController extends Controller
             'ringkasan' => [
                 'total_pinjaman_diajukan' => $totalPinjamanDiajukan,
                 'total_pinjaman_lunas' => $totalPinjamanLunas,
-                'total_simpanan_terkumpul' => (float) $totalSimpananTerkumpul,
+                'total_pinjaman_aktif' => $totalPinjamanAktif,
+                'sisa_pinjaman_aktif' => $sisaPinjamanAktif,
+                'total_simpanan_pokok' => $totalSimpananPokok,
+                'total_simpanan_wajib' => $totalSimpananWajib,
+                'total_simpanan_terkumpul' => $totalSimpananTerkumpul,
                 'saldo_tabungan' => $saldoTabungan,
                 'total_bunga_tabungan' => $totalBungaTabungan,
+                'total_shu_diterima' => round((float) $riwayatShu->where('status_bayar', 'sudah')->sum('shu_bersih'), 2),
+                'total_shu_semua' => round((float) $riwayatShu->sum('shu_bersih'), 2),
+                'jumlah_periode_shu' => $riwayatShu->count(),
             ],
         ]);
     }
