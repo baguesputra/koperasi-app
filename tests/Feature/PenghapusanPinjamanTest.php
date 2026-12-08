@@ -173,7 +173,7 @@ class PenghapusanPinjamanTest extends TestCase
             ])->assertForbidden();
         }
 
-        // Ketua Koperasi berhasil mengajukan -> langsung masuk antrean Pengawas 3
+        // Ketua Koperasi berhasil mengajukan -> langsung masuk antrean paralel Pengawas 1, 2, dan 3
         $this->loginSebagai('KET-000001');
         $this->post(route('pengurus.penghapusan-pinjaman.store'), [
             'pinjaman_id' => $pinjaman1->id,
@@ -182,6 +182,7 @@ class PenghapusanPinjamanTest extends TestCase
 
         $pengajuan1 = PengajuanPenghapusanPinjaman::where('pinjaman_id', $pinjaman1->id)->sole();
         $this->assertSame('diajukan', $pengajuan1->status);
+        $this->assertSame(0, $pengajuan1->jumlahPengawasSetuju());
 
         // Bendahara & Ketua tidak memiliki antrean approval penghapusan
         foreach (['BEN-000001', 'KET-000001'] as $pengurus) {
@@ -191,11 +192,13 @@ class PenghapusanPinjamanTest extends TestCase
                     ->where('notifications.menunggu_penghapusan_pinjaman', 0));
         }
 
-        // Pengawas 3 melihat tepat 1 antrean menunggu
-        $this->loginSebagai('WAS-000003');
-        $this->get(route('pengurus.penghapusan-pinjaman.index'))
-            ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('notifications.menunggu_penghapusan_pinjaman', 1));
+        // Ketiga Pengawas (1, 2, dan 3) langsung melihat 1 antrean menunggu secara paralel
+        foreach (['WAS-000001', 'WAS-000002', 'WAS-000003'] as $pengawas) {
+            $this->loginSebagai($pengawas);
+            $this->get(route('pengurus.penghapusan-pinjaman.index'))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('notifications.menunggu_penghapusan_pinjaman', 1));
+        }
 
         // Super Admin juga dapat mengajukan
         $this->loginSebagai('SPADM-000001');
@@ -207,7 +210,7 @@ class PenghapusanPinjamanTest extends TestCase
         $this->assertSame('diajukan', PengajuanPenghapusanPinjaman::where('pinjaman_id', $pinjaman2->id)->sole()->status);
     }
 
-    public function test_alur_lengkap_penghapusan_pinjaman_ketua_hingga_pengawas_3_2_1_dan_neraca_seimbang(): void
+    public function test_alur_lengkap_penghapusan_pinjaman_paralel_3_pengawas_urutan_acak_dan_neraca_seimbang(): void
     {
         [$anggota, $pinjaman] = $this->buatPinjamanMenunggak('3');
 
@@ -238,7 +241,7 @@ class PenghapusanPinjamanTest extends TestCase
 
         $saldoBankAwal = (float) KasKoperasi::first()->saldo_bank;
 
-        // 1. Ketua Koperasi mengajukan penghapusan pinjaman (langsung menunggu Pengawas 3)
+        // 1. Ketua Koperasi mengajukan penghapusan pinjaman (langsung terbuka paralel untuk Pengawas 1, 2, dan 3)
         $this->loginSebagai('KET-000001');
         $this->post(route('pengurus.penghapusan-pinjaman.store'), [
             'pinjaman_id' => $pinjaman->id,
@@ -251,39 +254,47 @@ class PenghapusanPinjamanTest extends TestCase
         $this->assertEquals(12_000, (float) $pengajuan->sisa_bunga);
         $this->assertSame(2, $pengajuan->sisa_cicilan);
 
-        // Guard: Pengawas 1 & Pengawas 2 tidak boleh mendahului Pengawas 3
-        foreach (['WAS-000001', 'WAS-000002'] as $pengawasAtas) {
-            $this->loginSebagai($pengawasAtas);
-            $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengajuan), [
-                'catatan' => 'Coba lompat jenjang',
-            ])->assertSessionHasErrors('catatan');
-            $this->assertSame('diajukan', $pengajuan->fresh()->status);
-        }
+        // 2. Pengawas 1 (Ketua Pengawas) menyetujui lebih dulu -> 1/3 setuju, pinjaman masih aktif
+        $was1 = User::where('no_karyawan', 'WAS-000001')->firstOrFail();
+        $was2 = User::where('no_karyawan', 'WAS-000002')->firstOrFail();
+        $was3 = User::where('no_karyawan', 'WAS-000003')->firstOrFail();
 
-        // 2. Pengawas 3 menyetujui (status -> approved_pengawas_3)
+        $this->loginSebagai('WAS-000001');
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengajuan), [
+            'catatan' => 'Pengawas 1 setuju hapusbukukan.',
+        ])->assertRedirect(route('pengurus.penghapusan-pinjaman.index'));
+
+        $pengajuan->refresh();
+        $this->assertSame('diajukan', $pengajuan->status);
+        $this->assertSame(1, $pengajuan->jumlahPengawasSetuju());
+        $this->assertSame('aktif', $pinjaman->fresh()->status);
+
+        // Guard: Pengawas 1 tidak bisa approve ulang pada pengajuan yang sama
+        $this->get(route('pengurus.penghapusan-pinjaman.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('notifications.menunggu_penghapusan_pinjaman', 0));
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengajuan), [
+            'catatan' => 'Coba approve dua kali',
+        ])->assertSessionHasErrors('catatan');
+
+        // 3. Pengawas 3 menyetujui berikutnya -> 2/3 setuju, pinjaman tetap masih aktif
         $this->loginSebagai('WAS-000003');
         $this->get(route('pengurus.penghapusan-pinjaman.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('notifications.menunggu_penghapusan_pinjaman', 1));
-
         $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengajuan), [
-            'catatan' => 'Telah diperiksa Pengawas 3, diteruskan ke Pengawas 2.',
+            'catatan' => 'Pengawas 3 setuju hapusbukukan.',
         ])->assertRedirect(route('pengurus.penghapusan-pinjaman.index'));
 
-        $this->assertSame('approved_pengawas_3', $pengajuan->fresh()->status);
+        $pengajuan->refresh();
+        $this->assertSame('diajukan', $pengajuan->status);
+        $this->assertSame(2, $pengajuan->jumlahPengawasSetuju());
+        $this->assertSame('aktif', $pinjaman->fresh()->status);
 
-        // 3. Pengawas 2 menyetujui (status -> approved_pengawas_2)
+        // 4. Pengawas 2 melengkapi persetujuan (3/3) -> FINAL disetujui & dihapusbukukan
         $this->loginSebagai('WAS-000002');
         $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengajuan), [
-            'catatan' => 'Telah diperiksa Pengawas 2, diteruskan ke Ketua Pengawas (Pengawas 1).',
-        ])->assertRedirect(route('pengurus.penghapusan-pinjaman.index'));
-
-        $this->assertSame('approved_pengawas_2', $pengajuan->fresh()->status);
-
-        // 4. Pengawas 1 (Ketua Pengawas) menyetujui FINAL (status -> disetujui)
-        $this->loginSebagai('WAS-000001');
-        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengajuan), [
-            'catatan' => 'Disetujui final Ketua Pengawas untuk dihapusbukukan.',
+            'catatan' => 'Pengawas 2 melengkapi 3/3 persetujuan.',
         ])->assertRedirect(route('pengurus.penghapusan-pinjaman.index'));
 
         $pengajuan->refresh();
@@ -291,6 +302,11 @@ class PenghapusanPinjamanTest extends TestCase
         $anggota->refresh();
 
         $this->assertSame('disetujui', $pengajuan->status);
+        $this->assertSame(3, $pengajuan->jumlahPengawasSetuju());
+        $this->assertSame($was1->id, $pengajuan->approved_pengawas_1_by);
+        $this->assertSame('Pengawas 1 setuju hapusbukukan.', $pengajuan->catatan_pengawas_1);
+        $this->assertSame($was3->id, $pengajuan->approved_pengawas_3_by);
+        $this->assertSame($was2->id, $pengajuan->approved_pengawas_2_by);
         $this->assertNotNull($pengajuan->nomor_dokumen);
         $this->assertStringContainsString('KOP-PHPS', $pengajuan->nomor_dokumen);
         $this->assertNotNull($pengajuan->disetujui_pada);
@@ -363,17 +379,17 @@ class PenghapusanPinjamanTest extends TestCase
         ])->assertRedirect();
         $this->assertSame('lunas', $cicilan2->fresh()->status);
 
-        // 2. Disetujui Pengawas 3 lalu ditolak Pengawas 2 dengan alasan 'Terus ditagih' -> langsung ditolak
+        // 2. Disetujui Pengawas 1 (1/3) lalu ditolak Pengawas 2 dengan alasan 'Terus ditagih' -> langsung ditolak
         [, $pinjamanB] = $this->buatPinjamanMenunggak('5');
         $this->loginSebagai('KET-000001');
         $this->post(route('pengurus.penghapusan-pinjaman.store'), [
             'pinjaman_id' => $pinjamanB->id,
-            'alasan' => 'Usulan hapus tahap P2.',
+            'alasan' => 'Usulan hapus paralel veto P2.',
         ]);
         $pengB = PengajuanPenghapusanPinjaman::where('pinjaman_id', $pinjamanB->id)->sole();
 
-        $this->loginSebagai('WAS-000003');
-        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengB), ['catatan' => 'Lanjut ke P2']);
+        $this->loginSebagai('WAS-000001');
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengB), ['catatan' => 'P1 setuju']);
 
         $this->loginSebagai('WAS-000002');
         $this->post(route('pengurus.penghapusan-pinjaman.reject', $pengB), [
@@ -385,19 +401,25 @@ class PenghapusanPinjamanTest extends TestCase
         $this->assertSame('Terus ditagih', $pengB->fresh()->catatan_tolak);
         $this->assertSame('aktif', $pinjamanB->fresh()->status);
 
-        // 3. Disetujui Pengawas 3 & Pengawas 2 lalu ditolak Pengawas 1 dengan alasan 'Terus ditagih' -> langsung ditolak
+        // Pengawas 3 tidak bisa memproses pengajuan yang sudah diveto Pengawas 2
+        $this->loginSebagai('WAS-000003');
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengB), [
+            'catatan' => 'Coba lanjut setelah veto',
+        ])->assertSessionHasErrors('catatan');
+
+        // 3. Disetujui Pengawas 3 & Pengawas 2 (2/3) lalu ditolak Pengawas 1 dengan alasan 'Terus ditagih' -> langsung ditolak
         [$anggotaC, $pinjamanC] = $this->buatPinjamanMenunggak('6');
         $this->loginSebagai('KET-000001');
         $this->post(route('pengurus.penghapusan-pinjaman.store'), [
             'pinjaman_id' => $pinjamanC->id,
-            'alasan' => 'Usulan hapus tahap P1.',
+            'alasan' => 'Usulan hapus paralel veto P1.',
         ]);
         $pengC = PengajuanPenghapusanPinjaman::where('pinjaman_id', $pinjamanC->id)->sole();
 
         $this->loginSebagai('WAS-000003');
-        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengC), ['catatan' => 'Lanjut ke P2']);
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengC), ['catatan' => 'P3 setuju']);
         $this->loginSebagai('WAS-000002');
-        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengC), ['catatan' => 'Lanjut ke P1']);
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengC), ['catatan' => 'P2 setuju']);
 
         $this->loginSebagai('WAS-000001');
         $this->post(route('pengurus.penghapusan-pinjaman.reject', $pengC), [
@@ -437,7 +459,7 @@ class PenghapusanPinjamanTest extends TestCase
                 );
         }
 
-        // Pinjaman menunggak milik Pengawas 3 (WAS-000003): tahap Pengawas 3 dilewati otomatis -> langsung ke Pengawas 2
+        // Pinjaman menunggak milik Pengawas 3 (WAS-000003): slot Pengawas 3 dilewati otomatis (1/3) agar tak self-approve
         $was3 = User::where('no_karyawan', 'WAS-000003')->firstOrFail();
         $anggotaWas3 = Anggota::create([
             'user_id' => $was3->id,
@@ -478,9 +500,21 @@ class PenghapusanPinjamanTest extends TestCase
         ])->assertRedirect(route('pengurus.penghapusan-pinjaman.index'));
 
         $pengWas3 = PengajuanPenghapusanPinjaman::where('pinjaman_id', $pinjamanWas3->id)->sole();
-        $this->assertSame('approved_pengawas_3', $pengWas3->status);
+        $this->assertSame('diajukan', $pengWas3->status);
+        $this->assertNotNull($pengWas3->approved_pengawas_3_at);
+        $this->assertNull($pengWas3->approved_pengawas_3_by);
+        $this->assertSame(1, $pengWas3->jumlahPengawasSetuju());
 
-        // Pinjaman menunggak milik Pengawas 1 (WAS-000001): tahap Pengawas 1 dilewati dan final pada Pengawas 2
+        // Pengawas 3 pemilik pinjaman tidak boleh memproses pengajuan miliknya sendiri
+        $this->loginSebagai('WAS-000003');
+        $this->get(route('pengurus.penghapusan-pinjaman.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('notifications.menunggu_penghapusan_pinjaman', 0));
+        $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengWas3), [
+            'catatan' => 'Coba self approve',
+        ])->assertSessionHasErrors('catatan');
+
+        // Pinjaman menunggak milik Pengawas 1 (WAS-000001): slot Pengawas 1 dilewati otomatis (1/3), cukup 2 Pengawas lain (P3 & P2)
         $was1 = User::where('no_karyawan', 'WAS-000001')->firstOrFail();
         $anggotaWas1 = Anggota::create([
             'user_id' => $was1->id,
@@ -522,11 +556,16 @@ class PenghapusanPinjamanTest extends TestCase
 
         $pengWas1 = PengajuanPenghapusanPinjaman::where('pinjaman_id', $pinjamanWas1->id)->sole();
         $this->assertSame('diajukan', $pengWas1->status);
+        $this->assertNotNull($pengWas1->approved_pengawas_1_at);
+        $this->assertNull($pengWas1->approved_pengawas_1_by);
+        $this->assertSame(1, $pengWas1->jumlahPengawasSetuju());
 
         $this->loginSebagai('WAS-000003');
         $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengWas1), ['catatan' => 'Pengawas 3 setuju.']);
+        $this->assertSame(2, $pengWas1->fresh()->jumlahPengawasSetuju());
+        $this->assertSame('aktif', $pinjamanWas1->fresh()->status);
 
-        // Pengawas 2 langsung memfinalisasi tanpa meminta approval Pengawas 1 (pemilik pinjaman)
+        // Pengawas 2 langsung melengkapi 3/3 tanpa meminta approval Pengawas 1 (pemilik pinjaman)
         $this->loginSebagai('WAS-000002');
         $this->post(route('pengurus.penghapusan-pinjaman.approve', $pengWas1), ['catatan' => 'Pengawas 2 setuju & final.'])
             ->assertRedirect(route('pengurus.penghapusan-pinjaman.index'));

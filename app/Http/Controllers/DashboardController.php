@@ -122,12 +122,7 @@ class DashboardController extends Controller
         $totalTabunganAnggota = (float) ($rekAgg['aktif']->total_saldo ?? 0);
 
         $userAktif = auth()->user();
-        $penghapusanStatusAktif = [
-            'diajukan',
-            'approved_pengawas_3',
-            'approved_pengawas_2',
-        ];
-        $penghapusanBerjalan = PengajuanPenghapusanPinjaman::whereIn('status', $penghapusanStatusAktif)->count();
+        $penghapusanBerjalan = PengajuanPenghapusanPinjaman::whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)->count();
         $menungguPenghapusanSaya = app(PenghapusanPinjamanService::class)->hitungAntreanUntukUser($userAktif);
 
         $rincianAntrean = [

@@ -82,7 +82,8 @@ export const AKSI_MAP = {
     penghapusan_pinjaman_diajukan: { label: 'Ajukan Penghapusan Pinjaman', outcome: 'merah', kategori: 'pinjaman' },
     penghapusan_pinjaman_approve_pengawas_3: { label: 'Setujui Penghapusan Pinjaman (Pengawas 3)', outcome: 'merah', kategori: 'pinjaman' },
     penghapusan_pinjaman_approve_pengawas_2: { label: 'Setujui Penghapusan Pinjaman (Pengawas 2)', outcome: 'merah', kategori: 'pinjaman' },
-    penghapusan_pinjaman_disetujui_final: { label: 'Setujui Final Penghapusan Pinjaman (Pengawas 1)', outcome: 'merah', kategori: 'pinjaman' },
+    penghapusan_pinjaman_approve_pengawas_1: { label: 'Setujui Penghapusan Pinjaman (Pengawas 1)', outcome: 'merah', kategori: 'pinjaman' },
+    penghapusan_pinjaman_disetujui_final: { label: 'Finalisasi Penghapusan Pinjaman (3/3 Pengawas)', outcome: 'merah', kategori: 'pinjaman' },
     penghapusan_pinjaman_ditolak: { label: 'Tolak Penghapusan Pinjaman', outcome: 'kuning', kategori: 'pinjaman' },
 
     percepatan_diajukan: { label: 'Ajukan Perubahan Tenor', outcome: 'biru', kategori: 'percepatan' },

@@ -49,7 +49,8 @@ class AuditCatalog
         'penghapusan_pinjaman_diajukan' => ['label' => 'Ajukan Penghapusan Pinjaman', 'kategori' => 'pinjaman', 'tingkat' => 'kritis'],
         'penghapusan_pinjaman_approve_pengawas_3' => ['label' => 'Setujui Penghapusan Pinjaman (Pengawas 3)', 'kategori' => 'pinjaman', 'tingkat' => 'kritis'],
         'penghapusan_pinjaman_approve_pengawas_2' => ['label' => 'Setujui Penghapusan Pinjaman (Pengawas 2)', 'kategori' => 'pinjaman', 'tingkat' => 'kritis'],
-        'penghapusan_pinjaman_disetujui_final' => ['label' => 'Setujui Final Penghapusan Pinjaman (Pengawas 1)', 'kategori' => 'pinjaman', 'tingkat' => 'kritis'],
+        'penghapusan_pinjaman_approve_pengawas_1' => ['label' => 'Setujui Penghapusan Pinjaman (Pengawas 1)', 'kategori' => 'pinjaman', 'tingkat' => 'kritis'],
+        'penghapusan_pinjaman_disetujui_final' => ['label' => 'Finalisasi Penghapusan Pinjaman (3/3 Pengawas)', 'kategori' => 'pinjaman', 'tingkat' => 'kritis'],
         'penghapusan_pinjaman_ditolak' => ['label' => 'Tolak Penghapusan Pinjaman', 'kategori' => 'pinjaman', 'tingkat' => 'peringatan'],
 
         // Perubahan Tenor

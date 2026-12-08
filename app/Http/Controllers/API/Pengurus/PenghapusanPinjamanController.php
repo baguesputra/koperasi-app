@@ -49,7 +49,8 @@ class PenghapusanPinjamanController extends Controller
                 'disetujui_pada' => $p->disetujui_pada?->format('Y-m-d H:i'),
                 'alasan' => $p->alasan,
                 'status' => $p->status,
-                'status_label' => PengajuanPenghapusanPinjaman::STATUS_LABEL[$p->status] ?? $p->status,
+                'status_label' => $p->statusLabelDinamis(),
+                'jumlah_pengawas_setuju' => $p->jumlahPengawasSetuju(),
                 'nominal_pinjaman' => (float) $p->nominal_pinjaman,
                 'total_pokok_terbayar' => (float) $p->total_pokok_terbayar,
                 'total_bunga_terbayar' => (float) $p->total_bunga_terbayar,
@@ -86,11 +87,7 @@ class PenghapusanPinjamanController extends Controller
             'bisa_ajukan' => $bisaAjukan,
             'statistik' => [
                 'menunggu_saya' => $daftar->where('bisa_diproses', true)->count(),
-                'sedang_berjalan' => $daftar->whereIn('status', [
-                    'diajukan',
-                    'approved_pengawas_3',
-                    'approved_pengawas_2',
-                ])->count(),
+                'sedang_berjalan' => $daftar->whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)->count(),
                 'disetujui' => $daftar->where('status', 'disetujui')->count(),
                 'ditolak' => $daftar->where('status', 'ditolak')->count(),
                 'total_pokok_dihapus' => (float) $daftar->where('status', 'disetujui')->sum('sisa_pokok'),
@@ -126,22 +123,21 @@ class PenghapusanPinjamanController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $tahapBerikut = $pengajuan->status === 'approved_pengawas_3'
-            ? 'Pengawas 2'
-            : 'Pengawas 3';
+        $sisaButuh = 3 - $pengajuan->jumlahPengawasSetuju();
 
         return response()->json([
-            'message' => "Pengajuan penghapusan pinjaman berhasil dibuat dan menunggu {$tahapBerikut}.",
+            'message' => "Pengajuan penghapusan pinjaman berhasil dibuat dan dikirim ke Badan Pengawas (butuh {$sisaButuh} persetujuan Pengawas).",
             'data' => [
                 'id' => $pengajuan->id,
                 'nomor_dokumen' => $pengajuan->nomor_dokumen,
                 'status' => $pengajuan->status,
+                'jumlah_pengawas_setuju' => $pengajuan->jumlahPengawasSetuju(),
             ],
         ], 201);
     }
 
     /**
-     * Setujui tahap aktif penghapusan pinjaman (Pengawas 3 -> Pengawas 2 -> Pengawas 1).
+     * Setujui pengajuan penghapusan pinjaman oleh salah satu Pengawas (paralel 3/3).
      */
     public function approve(Request $request, PengajuanPenghapusanPinjaman $pengajuan): JsonResponse
     {
@@ -165,13 +161,16 @@ class PenghapusanPinjamanController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
+        $jumlahSetuju = $hasil->jumlahPengawasSetuju();
+
         return response()->json([
             'message' => $hasil->status === 'disetujui'
-                ? "Penghapusan pinjaman #{$hasil->pinjaman_id} disetujui final ({$hasil->nomor_dokumen}). Pinjaman dihapusbukukan."
-                : 'Persetujuan berhasil dicatat dan diteruskan ke jenjang berikutnya.',
+                ? "Penghapusan pinjaman #{$hasil->pinjaman_id} disetujui final (3/3 Pengawas, {$hasil->nomor_dokumen}). Pinjaman dihapusbukukan."
+                : "Persetujuan berhasil dicatat ({$jumlahSetuju}/3 Pengawas setuju).",
             'data' => [
                 'id' => $hasil->id,
                 'status' => $hasil->status,
+                'jumlah_pengawas_setuju' => $jumlahSetuju,
             ],
         ]);
     }

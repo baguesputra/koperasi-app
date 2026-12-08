@@ -67,10 +67,16 @@ class PengajuanPenghapusanPinjaman extends Model
         'disetujui_pada' => 'datetime',
     ];
 
+    public const STATUS_BERJALAN = [
+        'diajukan',
+        'approved_pengawas_3',
+        'approved_pengawas_2',
+    ];
+
     public const STATUS_LABEL = [
-        'diajukan' => 'Menunggu Pengawas 3',
-        'approved_pengawas_3' => 'Menunggu Pengawas 2',
-        'approved_pengawas_2' => 'Menunggu Pengawas 1 (Ketua Pengawas)',
+        'diajukan' => 'Menunggu Persetujuan 3 Pengawas',
+        'approved_pengawas_3' => 'Menunggu Persetujuan Pengawas',
+        'approved_pengawas_2' => 'Menunggu Persetujuan Pengawas',
         'disetujui' => 'Disetujui (Dihapusbukukan)',
         'ditolak' => 'Ditolak',
     ];
@@ -129,81 +135,106 @@ class PengajuanPenghapusanPinjaman extends Model
         return $this->belongsTo(User::class, 'ditolak_oleh_user_id');
     }
 
+    public function isBerjalan(): bool
+    {
+        return in_array($this->status, self::STATUS_BERJALAN, true);
+    }
+
+    public function sudahDisetujuiLevel(int $level): bool
+    {
+        return match ($level) {
+            3 => $this->approved_pengawas_3_at !== null,
+            2 => $this->approved_pengawas_2_at !== null,
+            1 => $this->approved_pengawas_1_at !== null,
+            default => false,
+        };
+    }
+
+    public function jumlahPengawasSetuju(): int
+    {
+        $total = 0;
+
+        foreach ([3, 2, 1] as $level) {
+            if ($this->sudahDisetujuiLevel($level)) {
+                $total++;
+            }
+        }
+
+        return $total;
+    }
+
+    public function semuaPengawasSetuju(): bool
+    {
+        return $this->jumlahPengawasSetuju() === 3;
+    }
+
+    public function statusLabelDinamis(): string
+    {
+        if ($this->status === 'disetujui') {
+            return self::STATUS_LABEL['disetujui'];
+        }
+
+        if ($this->status === 'ditolak') {
+            return self::STATUS_LABEL['ditolak'];
+        }
+
+        $jumlah = $this->jumlahPengawasSetuju();
+
+        return "Menunggu Persetujuan Pengawas ({$jumlah}/3 Setuju)";
+    }
+
     public function getTimelineApproval(): array
     {
-        $urutanStatus = [
-            'diajukan' => 1,
-            'approved_pengawas_3' => 2,
-            'approved_pengawas_2' => 3,
-            'disetujui' => 4,
-        ];
-
-        $langkahSekarang = $urutanStatus[$this->status] ?? 0;
         $ditolak = $this->status === 'ditolak';
 
-        $tahapKeAngka = [
-            'pengawas_3' => 2,
-            'pengawas_2' => 3,
-            'pengawas_1' => 4,
-        ];
-        $angkaTolak = $ditolak ? ($tahapKeAngka[$this->tahap_ditolak] ?? 2) : 0;
+        $slotPengawas = function (int $level, string $label, $approver, $approvedAt, ?string $catatanSlot) use ($ditolak): array {
+            $kodeTahap = "pengawas_{$level}";
+            $ditolakDiTahapIni = $ditolak && $this->tahap_ditolak === $kodeTahap;
 
-        $statusTahap = function (int $ke, $approvedAt) use ($langkahSekarang, $ditolak, $angkaTolak): string {
-            if ($ditolak) {
-                if ($ke === $angkaTolak) {
-                    return 'rejected';
-                }
-
-                return $approvedAt !== null || $ke === 1 ? 'done' : 'pending';
+            if ($ditolakDiTahapIni) {
+                return [
+                    'tahap' => $kodeTahap,
+                    'label' => $label,
+                    'user' => $this->penolak?->name ?? '-',
+                    'tanggal' => $this->ditolak_pada?->translatedFormat('d M Y, H:i') ?? '-',
+                    'catatan' => $this->catatan_tolak,
+                    'status' => 'rejected',
+                ];
             }
 
-            if ($langkahSekarang >= $ke) {
-                return 'done';
+            if ($approvedAt !== null) {
+                return [
+                    'tahap' => $kodeTahap,
+                    'label' => $label,
+                    'user' => $approver?->name ?? 'Dilewati Otomatis',
+                    'tanggal' => $approvedAt->translatedFormat('d M Y, H:i'),
+                    'catatan' => $catatanSlot,
+                    'status' => 'done',
+                ];
             }
 
-            if ($langkahSekarang + 1 === $ke) {
-                return 'current';
-            }
-
-            return 'pending';
+            return [
+                'tahap' => $kodeTahap,
+                'label' => $label,
+                'user' => $ditolak ? 'Dihentikan (Ditolak Pengawas Lain)' : 'Menunggu',
+                'tanggal' => '-',
+                'catatan' => null,
+                'status' => $ditolak ? 'pending' : 'current',
+            ];
         };
 
         return [
             [
                 'tahap' => 'pengajuan',
-                'label' => '1. Pengajuan (Ketua Koperasi / Super Admin)',
+                'label' => 'Pengajuan (Ketua Koperasi / Super Admin)',
                 'user' => $this->pengaju?->name ?? '-',
                 'tanggal' => $this->tanggal_pengajuan?->translatedFormat('d M Y') ?? '-',
                 'catatan' => $this->alasan,
                 'status' => 'done',
             ],
-            [
-                'tahap' => 'pengawas_3',
-                'label' => '2. Persetujuan Pengawas 3',
-                'user' => $this->approverPengawas3?->name ?? ($ditolak && $this->tahap_ditolak === 'pengawas_3' ? ($this->penolak?->name ?? '-') : 'Menunggu'),
-                'tanggal' => $this->approved_pengawas_3_at?->translatedFormat('d M Y, H:i')
-                    ?? ($ditolak && $this->tahap_ditolak === 'pengawas_3' ? ($this->ditolak_pada?->translatedFormat('d M Y, H:i') ?? '-') : '-'),
-                'catatan' => $ditolak && $this->tahap_ditolak === 'pengawas_3' ? $this->catatan_tolak : $this->catatan_pengawas_3,
-                'status' => $statusTahap(2, $this->approved_pengawas_3_at),
-            ],
-            [
-                'tahap' => 'pengawas_2',
-                'label' => '3. Persetujuan Pengawas 2',
-                'user' => $this->approverPengawas2?->name ?? ($ditolak && $this->tahap_ditolak === 'pengawas_2' ? ($this->penolak?->name ?? '-') : 'Menunggu'),
-                'tanggal' => $this->approved_pengawas_2_at?->translatedFormat('d M Y, H:i')
-                    ?? ($ditolak && $this->tahap_ditolak === 'pengawas_2' ? ($this->ditolak_pada?->translatedFormat('d M Y, H:i') ?? '-') : '-'),
-                'catatan' => $ditolak && $this->tahap_ditolak === 'pengawas_2' ? $this->catatan_tolak : $this->catatan_pengawas_2,
-                'status' => $statusTahap(3, $this->approved_pengawas_2_at),
-            ],
-            [
-                'tahap' => 'pengawas_1',
-                'label' => '4. Persetujuan Pengawas 1 (Ketua Pengawas)',
-                'user' => $this->approverPengawas1?->name ?? ($ditolak && $this->tahap_ditolak === 'pengawas_1' ? ($this->penolak?->name ?? '-') : 'Menunggu'),
-                'tanggal' => $this->approved_pengawas_1_at?->translatedFormat('d M Y, H:i')
-                    ?? ($ditolak && $this->tahap_ditolak === 'pengawas_1' ? ($this->ditolak_pada?->translatedFormat('d M Y, H:i') ?? '-') : '-'),
-                'catatan' => $ditolak && $this->tahap_ditolak === 'pengawas_1' ? $this->catatan_tolak : $this->catatan_pengawas_1,
-                'status' => $statusTahap(4, $this->approved_pengawas_1_at),
-            ],
+            $slotPengawas(1, 'Persetujuan Pengawas 1 (Ketua Pengawas)', $this->approverPengawas1, $this->approved_pengawas_1_at, $this->catatan_pengawas_1),
+            $slotPengawas(2, 'Persetujuan Pengawas 2', $this->approverPengawas2, $this->approved_pengawas_2_at, $this->catatan_pengawas_2),
+            $slotPengawas(3, 'Persetujuan Pengawas 3', $this->approverPengawas3, $this->approved_pengawas_3_at, $this->catatan_pengawas_3),
         ];
     }
 }

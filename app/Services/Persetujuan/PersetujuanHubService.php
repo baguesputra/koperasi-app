@@ -1157,11 +1157,7 @@ class PersetujuanHubService
      */
     private function kumpulkanPenghapusan(User $user, string $peranLabel, string $view = 'menunggu'): array
     {
-        $berjalanStatus = [
-            'diajukan',
-            'approved_pengawas_3',
-            'approved_pengawas_2',
-        ];
+        $berjalanStatus = PengajuanPenghapusanPinjaman::STATUS_BERJALAN;
 
         $relations = [
             'pinjaman',
@@ -1185,7 +1181,8 @@ class PersetujuanHubService
                 'disetujui_pada' => $p->disetujui_pada?->format('d M Y, H:i'),
                 'alasan' => $p->alasan,
                 'status' => $p->status,
-                'status_label' => PengajuanPenghapusanPinjaman::STATUS_LABEL[$p->status] ?? $p->status,
+                'status_label' => $p->statusLabelDinamis(),
+                'jumlah_pengawas_setuju' => $p->jumlahPengawasSetuju(),
                 'nominal_pinjaman' => (float) $p->nominal_pinjaman,
                 'total_pokok_terbayar' => (float) $p->total_pokok_terbayar,
                 'total_bunga_terbayar' => (float) $p->total_bunga_terbayar,

@@ -60,7 +60,7 @@ export function PenghapusanDetailDrawer({ detail, peranSaya, onClose }) {
                     </div>
                 </DrawerSection>
 
-                <DrawerSection title="Alur Persetujuan Berjenjang (Pengawas 3 → Pengawas 2 → Pengawas 1)" icon={ShieldCheck}>
+                <DrawerSection title={`Persetujuan Paralel 3 Pengawas (${detail.jumlah_pengawas_setuju ?? 0}/3 Setuju)`} icon={ShieldCheck}>
                     {detail.status === 'ditolak' && (
                         <div className="mb-3 rounded-xl bg-rose-50/90 border border-rose-200 p-3 text-xs text-rose-900 space-y-1">
                             <p className="font-bold text-rose-800">
@@ -149,7 +149,7 @@ export function PenghapusanDetailDrawer({ detail, peranSaya, onClose }) {
                             />
                         </FormField>
                         <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
-                            Jika tidak disetujui pada tahap Pengawas 3, Pengawas 2, maupun Pengawas 1 (misalnya dengan alasan <strong>Terus ditagih</strong>), pengajuan langsung berstatus <strong>Ditolak</strong> dan pinjaman tetap aktif.
+                            Jika salah satu saja Pengawas menolak (misalnya dengan alasan <strong>Terus ditagih</strong>), pengajuan langsung berstatus <strong>Ditolak</strong> dan penagihan pinjaman tetap dilanjutkan.
                         </p>
                     </DrawerSection>
                 )}
@@ -162,7 +162,7 @@ export function PenghapusanDetailDrawer({ detail, peranSaya, onClose }) {
                             Tolak Pengajuan
                         </Button>
                         <Button type="button" size="drawer" disabled={form.processing} onClick={submitApprove}>
-                            {detail.status === 'approved_pengawas_2' ? 'Setujui Final & Hapusbukukan' : 'Setujui & Teruskan'}
+                            {(detail.jumlah_pengawas_setuju ?? 0) >= 2 ? 'Setujui Final (3/3) & Hapusbukukan' : 'Setujui Penghapusan'}
                         </Button>
                     </DrawerFooterActions>
                 ) : (
@@ -330,7 +330,7 @@ export function AjukanPenghapusanDrawer({ pinjamanMenunggak = [], loading = fals
                         />
                     </FormField>
                     <p className="text-xs text-amber-900 mt-2">
-                        Pengajuan akan diproses berjenjang mulai dari Pengawas 3 → Pengawas 2 → Pengawas 1. Saat disetujui final oleh Pengawas 1, sisa pokok ({formatRupiah(dipilih.sisa_pokok)}) dihapusbukukan tanpa memotong saldo bank, dan anggota dinonaktifkan.
+                        Pengajuan langsung dikirim ke ketiga Pengawas (Pengawas 1, 2, dan 3) secara paralel. Jika salah satu menolak, penagihan tetap dilanjutkan. Jika ketiga Pengawas setuju, sisa pokok ({formatRupiah(dipilih.sisa_pokok)}) dihapusbukukan tanpa memotong saldo bank, dan anggota dinonaktifkan.
                     </p>
                 </DrawerSection>
             </DrawerBody>

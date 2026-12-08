@@ -45,7 +45,8 @@ class PenghapusanPinjamanController extends Controller
                     'disetujui_pada' => $p->disetujui_pada?->format('d M Y, H:i'),
                     'alasan' => $p->alasan,
                     'status' => $p->status,
-                    'status_label' => PengajuanPenghapusanPinjaman::STATUS_LABEL[$p->status] ?? $p->status,
+                    'status_label' => $p->statusLabelDinamis(),
+                    'jumlah_pengawas_setuju' => $p->jumlahPengawasSetuju(),
                     'nominal_pinjaman' => (float) $p->nominal_pinjaman,
                     'total_pokok_terbayar' => (float) $p->total_pokok_terbayar,
                     'total_bunga_terbayar' => (float) $p->total_bunga_terbayar,
@@ -78,11 +79,7 @@ class PenghapusanPinjamanController extends Controller
         $pinjamanMenunggak = $bisaAjukan ? $this->service->daftarPinjamanMenunggak($user) : collect();
 
         $menungguSaya = $daftar->where('bisa_diproses', true)->values();
-        $sedangBerjalan = $daftar->whereIn('status', [
-            'diajukan',
-            'approved_pengawas_3',
-            'approved_pengawas_2',
-        ])->values();
+        $sedangBerjalan = $daftar->whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)->values();
         $riwayatSelesai = $daftar->whereIn('status', ['disetujui', 'ditolak'])->values();
 
         return Inertia::render('Pengurus/PenghapusanPinjaman/Index', [
@@ -122,14 +119,12 @@ class PenghapusanPinjamanController extends Controller
             return back()->withErrors(['alasan' => $e->getMessage()]);
         }
 
-        $tahapBerikut = $pengajuan->status === 'approved_pengawas_3'
-            ? 'Pengawas 2'
-            : 'Pengawas 3';
+        $sisaButuh = 3 - $pengajuan->jumlahPengawasSetuju();
 
         return $this->redirectSetelahAksi(
             $request,
             'pengurus.penghapusan-pinjaman.index',
-            "Pengajuan penghapusan pinjaman berhasil dibuat dan menunggu persetujuan {$tahapBerikut}."
+            "Pengajuan penghapusan pinjaman berhasil dibuat dan dikirim ke Badan Pengawas (butuh {$sisaButuh} persetujuan Pengawas)."
         );
     }
 
@@ -148,9 +143,10 @@ class PenghapusanPinjamanController extends Controller
             return back()->withErrors(['catatan' => $e->getMessage()]);
         }
 
+        $jumlahSetuju = $hasil->jumlahPengawasSetuju();
         $pesan = $hasil->status === 'disetujui'
-            ? "Penghapusan pinjaman #{$hasil->pinjaman_id} disetujui final ({$hasil->nomor_dokumen}). Pinjaman telah dihapusbukukan."
-            : 'Persetujuan berhasil dicatat dan diteruskan ke jenjang berikutnya.';
+            ? "Penghapusan pinjaman #{$hasil->pinjaman_id} disetujui final (3/3 Pengawas, {$hasil->nomor_dokumen}). Pinjaman telah dihapusbukukan."
+            : "Persetujuan berhasil dicatat ({$jumlahSetuju}/3 Pengawas setuju). Menunggu persetujuan Pengawas lainnya.";
 
         return $this->redirectSetelahAksi($request, 'pengurus.penghapusan-pinjaman.index', $pesan);
     }

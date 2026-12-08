@@ -105,11 +105,13 @@ class PenghapusanPinjamanService
     }
 
     /**
-     * Cek apakah user yang login berhak melakukan approval/reject pada tahap saat ini.
+     * Cek apakah user yang login berhak melakukan approval/reject pada pengajuan ini.
+     * Dalam mode paralel 3 Pengawas, Pengawas 1, 2, dan 3 dapat memproses secara bersamaan
+     * selama belum memberikan persetujuan sebelumnya.
      */
     public function bisaDiprosesOleh(PengajuanPenghapusanPinjaman $pengajuan, User $user): bool
     {
-        if (in_array($pengajuan->status, ['disetujui', 'ditolak'], true)) {
+        if (! $pengajuan->isBerjalan()) {
             return false;
         }
 
@@ -118,32 +120,40 @@ class PenghapusanPinjamanService
         }
 
         if ($user->hasRole('super_admin')) {
-            return true;
+            return ! $pengajuan->semuaPengawasSetuju();
         }
 
         if ($pengajuan->pengaju_user_id === $user->id) {
             return false;
         }
 
-        return match ($pengajuan->status) {
-            'diajukan' => $user->can('penghapusan-pinjaman.approve-pengawas') && $user->levelPengawas() === 3,
-            'approved_pengawas_3' => $user->can('penghapusan-pinjaman.approve-pengawas') && $user->levelPengawas() === 2,
-            'approved_pengawas_2' => $user->can('penghapusan-pinjaman.approve-pengawas') && $user->levelPengawas() === 1,
-            default => false,
-        };
+        if (! $user->can('penghapusan-pinjaman.approve-pengawas')) {
+            return false;
+        }
+
+        $level = $user->levelPengawas();
+        if (! in_array($level, [1, 2, 3], true)) {
+            return false;
+        }
+
+        if ($pengajuan->sudahDisetujuiLevel($level)) {
+            return false;
+        }
+
+        return ! in_array($user->id, [
+            $pengajuan->approved_pengawas_1_by,
+            $pengajuan->approved_pengawas_2_by,
+            $pengajuan->approved_pengawas_3_by,
+        ], true);
     }
 
     /**
-     * Hitung jumlah pengajuan penghapusan pinjaman yang sedang menunggu giliran user ini.
+     * Hitung jumlah pengajuan penghapusan pinjaman yang masih menunggu keputusan user ini.
      */
     public function hitungAntreanUntukUser(User $user): int
     {
         if ($user->hasRole('super_admin')) {
-            return PengajuanPenghapusanPinjaman::whereIn('status', [
-                'diajukan',
-                'approved_pengawas_3',
-                'approved_pengawas_2',
-            ])
+            return PengajuanPenghapusanPinjaman::whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)
                 ->whereDoesntHave('anggota', fn ($qa) => $qa->where('user_id', $user->id))
                 ->count();
         }
@@ -152,18 +162,15 @@ class PenghapusanPinjamanService
             return 0;
         }
 
-        $statuses = match ($user->levelPengawas()) {
-            3 => ['diajukan'],
-            2 => ['approved_pengawas_3'],
-            1 => ['approved_pengawas_2'],
-            default => [],
-        };
-
-        if (empty($statuses)) {
+        $level = $user->levelPengawas();
+        if (! in_array($level, [1, 2, 3], true)) {
             return 0;
         }
 
-        return PengajuanPenghapusanPinjaman::whereIn('status', $statuses)
+        $kolomApproved = "approved_pengawas_{$level}_at";
+
+        return PengajuanPenghapusanPinjaman::whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)
+            ->whereNull($kolomApproved)
             ->where(fn ($q) => $q->whereNull('pengaju_user_id')->orWhere('pengaju_user_id', '!=', $user->id))
             ->whereDoesntHave('anggota', fn ($qa) => $qa->where('user_id', $user->id))
             ->count();
@@ -171,7 +178,7 @@ class PenghapusanPinjamanService
 
     /**
      * Ketua Koperasi atau Super Admin mengajukan penghapusan pinjaman menunggak.
-     * Alur persetujuan dimulai langsung dari Pengawas 3 -> Pengawas 2 -> Pengawas 1.
+     * Pengajuan langsung terbuka paralel untuk Pengawas 1, Pengawas 2, dan Pengawas 3.
      */
     public function ajukan(Pinjaman $pinjaman, string $alasan, User $aktor): PengajuanPenghapusanPinjaman
     {
@@ -208,11 +215,10 @@ class PenghapusanPinjamanService
                 throw new RuntimeException('Pinjaman ini tidak memiliki sisa pokok angsuran yang belum dibayar.');
             }
 
-            // Bila pinjaman menunggak dimiliki Pengawas 3, lewati tahap Pengawas 3 agar tak self-approve.
-            $skipP3 = $pinjamanLocked->anggota?->user?->levelPengawas() === 3;
-            $statusAwal = $skipP3 ? 'approved_pengawas_3' : 'diajukan';
+            // Bila pinjaman menunggak dimiliki salah satu Pengawas, slot Pengawas ybs dilewati otomatis agar tak self-approve.
+            $ownerLevel = $pinjamanLocked->anggota?->user?->levelPengawas();
 
-            $pengajuan = PengajuanPenghapusanPinjaman::create([
+            $payload = [
                 'pinjaman_id' => $pinjamanLocked->id,
                 'anggota_id' => $pinjamanLocked->anggota_id,
                 'pengaju_user_id' => $aktor->id,
@@ -225,14 +231,19 @@ class PenghapusanPinjamanService
                 'sisa_pokok' => $rincian['sisa_pokok'],
                 'sisa_bunga' => $rincian['sisa_bunga'],
                 'sisa_total_tagihan' => $rincian['sisa_total_tagihan'],
-                'status' => $statusAwal,
-                'approved_pengawas_3_at' => $skipP3 ? now() : null,
-                'catatan_pengawas_3' => $skipP3 ? 'Dilewati otomatis (pinjaman milik Pengawas 3)' : null,
-            ]);
+                'status' => 'diajukan',
+            ];
+
+            if (in_array($ownerLevel, [1, 2, 3], true)) {
+                $payload["approved_pengawas_{$ownerLevel}_at"] = now();
+                $payload["catatan_pengawas_{$ownerLevel}"] = "Dilewati otomatis (pinjaman milik Pengawas {$ownerLevel})";
+            }
+
+            $pengajuan = PengajuanPenghapusanPinjaman::create($payload);
 
             AuditLog::catat(
                 aksi: 'penghapusan_pinjaman_diajukan',
-                keterangan: "Pengajuan penghapusan pinjaman #{$pinjamanLocked->id} ({$pinjamanLocked->anggota->nama}) diajukan oleh {$aktor->name}. "
+                keterangan: "Pengajuan penghapusan pinjaman #{$pinjamanLocked->id} ({$pinjamanLocked->anggota->nama}) diajukan oleh {$aktor->name} dan dikirim ke seluruh Pengawas (1, 2, dan 3). "
                     .'Sisa pokok dihapusbukukan: '.WaPesan::rupiah($rincian['sisa_pokok'])
                     ." ({$rincian['sisa_cicilan']}x sisa cicilan). Alasan: {$alasan}",
                 dataLama: ['pinjaman_status' => $pinjamanLocked->status],
@@ -242,7 +253,7 @@ class PenghapusanPinjamanService
                     'anggota_id' => $pinjamanLocked->anggota_id,
                     'sisa_pokok' => $rincian['sisa_pokok'],
                     'sisa_bunga' => $rincian['sisa_bunga'],
-                    'status' => $statusAwal,
+                    'status' => 'diajukan',
                 ],
                 userId: $aktor->id,
             );
@@ -252,8 +263,9 @@ class PenghapusanPinjamanService
     }
 
     /**
-     * Proses persetujuan berjenjang oleh Badan Pengawas:
-     * diajukan (Pengawas 3) -> approved_pengawas_3 (Pengawas 2) -> approved_pengawas_2 -> disetujui (Pengawas 1 / Ketua Pengawas).
+     * Proses persetujuan paralel oleh Badan Pengawas (Pengawas 1, 2, dan 3).
+     * Ketiga Pengawas dapat menyetujui dalam urutan apa pun.
+     * Penghapusan pinjaman difinalisasi begitu seluruh 3 slot Pengawas menyetujui.
      */
     public function approve(PengajuanPenghapusanPinjaman $pengajuan, string $catatan, User $aktor): PengajuanPenghapusanPinjaman
     {
@@ -264,20 +276,41 @@ class PenghapusanPinjamanService
                 ->lockForUpdate()
                 ->findOrFail($pengajuan->id);
 
-            $this->validasiHakProses($locked, $aktor);
+            $slot = $this->validasiHakProses($locked, $aktor);
+            $statusSebelum = $locked->status;
 
-            return match ($locked->status) {
-                'diajukan' => $this->eksekusiApprovePengawas3($locked, $catatan, $aktor),
-                'approved_pengawas_3' => $this->eksekusiApprovePengawas2($locked, $catatan, $aktor),
-                'approved_pengawas_2' => $this->eksekusiApprovePengawas1Final($locked, $catatan, $aktor),
-                default => throw new RuntimeException('Pengajuan penghapusan pinjaman ini tidak dalam status menunggu persetujuan.'),
-            };
+            $locked->update([
+                "approved_pengawas_{$slot}_by" => $aktor->id,
+                "approved_pengawas_{$slot}_at" => now(),
+                "catatan_pengawas_{$slot}" => $catatan,
+            ]);
+
+            $locked->refresh();
+            $jumlahSetuju = $locked->jumlahPengawasSetuju();
+
+            AuditLog::catat(
+                aksi: "penghapusan_pinjaman_approve_pengawas_{$slot}",
+                keterangan: "Penghapusan pinjaman #{$locked->pinjaman_id} ({$locked->anggota->nama}) disetujui oleh Pengawas {$slot} ({$aktor->name}) ({$jumlahSetuju}/3 Pengawas setuju).",
+                dataLama: ['status' => $statusSebelum],
+                dataBaru: [
+                    'slot_pengawas' => $slot,
+                    'jumlah_setuju' => $jumlahSetuju,
+                    "catatan_pengawas_{$slot}" => $catatan,
+                ],
+                userId: $aktor->id,
+            );
+
+            if ($locked->semuaPengawasSetuju()) {
+                return $this->eksekusiFinalisasiPenghapusan($locked, $aktor, $statusSebelum);
+            }
+
+            return $locked;
         });
     }
 
     /**
-     * Tolak pengajuan penghapusan pinjaman pada tahap Pengawas mana pun (3, 2, atau 1).
-     * Pengajuan langsung berstatus 'ditolak' dan pinjaman tetap aktif untuk terus ditagih.
+     * Tolak pengajuan penghapusan pinjaman oleh salah satu Pengawas (1, 2, atau 3).
+     * Satu penolakan saja langsung menghentikan pengajuan ('ditolak') dan penagihan pinjaman tetap dilanjutkan.
      */
     public function reject(PengajuanPenghapusanPinjaman $pengajuan, string $catatan, User $aktor): PengajuanPenghapusanPinjaman
     {
@@ -288,15 +321,10 @@ class PenghapusanPinjamanService
                 ->lockForUpdate()
                 ->findOrFail($pengajuan->id);
 
-            $this->validasiHakProses($locked, $aktor);
+            $slot = $this->validasiHakProses($locked, $aktor);
 
             $statusLama = $locked->status;
-            $tahap = match ($statusLama) {
-                'diajukan' => 'pengawas_3',
-                'approved_pengawas_3' => 'pengawas_2',
-                'approved_pengawas_2' => 'pengawas_1',
-                default => 'pengawas',
-            };
+            $tahap = "pengawas_{$slot}";
 
             $locked->update([
                 'status' => 'ditolak',
@@ -308,7 +336,7 @@ class PenghapusanPinjamanService
 
             AuditLog::catat(
                 aksi: 'penghapusan_pinjaman_ditolak',
-                keterangan: "Pengajuan penghapusan pinjaman #{$locked->pinjaman_id} ({$locked->anggota->nama}) ditolak pada tahap {$tahap} oleh {$aktor->name}. Pinjaman tetap aktif untuk terus ditagih. Catatan: {$catatan}",
+                keterangan: "Pengajuan penghapusan pinjaman #{$locked->pinjaman_id} ({$locked->anggota->nama}) ditolak oleh Pengawas {$slot} ({$aktor->name}). Penagihan angsuran pinjaman tetap dilanjutkan. Catatan: {$catatan}",
                 dataLama: ['status' => $statusLama],
                 dataBaru: ['status' => 'ditolak', 'tahap_ditolak' => $tahap, 'catatan_tolak' => $catatan],
                 userId: $aktor->id,
@@ -318,9 +346,12 @@ class PenghapusanPinjamanService
         });
     }
 
-    private function validasiHakProses(PengajuanPenghapusanPinjaman $pengajuan, User $aktor): void
+    /**
+     * Validasi hak proses user & kembalikan level slot Pengawas (1, 2, atau 3) yang akan dicatat.
+     */
+    private function validasiHakProses(PengajuanPenghapusanPinjaman $pengajuan, User $aktor): int
     {
-        if (in_array($pengajuan->status, ['disetujui', 'ditolak'], true)) {
+        if (! $pengajuan->isBerjalan()) {
             throw new RuntimeException('Pengajuan penghapusan ini sudah selesai diproses.');
         }
 
@@ -333,118 +364,56 @@ class PenghapusanPinjamanService
         }
 
         if ($aktor->hasRole('super_admin')) {
-            return;
+            $levelSendiri = $aktor->levelPengawas();
+            if (in_array($levelSendiri, [1, 2, 3], true) && ! $pengajuan->sudahDisetujuiLevel($levelSendiri)) {
+                return $levelSendiri;
+            }
+
+            foreach ([1, 2, 3] as $slot) {
+                if (! $pengajuan->sudahDisetujuiLevel($slot)) {
+                    return $slot;
+                }
+            }
+
+            throw new RuntimeException('Seluruh slot persetujuan Pengawas sudah terisi.');
         }
 
-        match ($pengajuan->status) {
-            'diajukan' => ($aktor->can('penghapusan-pinjaman.approve-pengawas') && $aktor->levelPengawas() === 3)
-                ?: throw new RuntimeException('Tahap ini menunggu persetujuan Pengawas 3.'),
-            'approved_pengawas_3' => ($aktor->can('penghapusan-pinjaman.approve-pengawas') && $aktor->levelPengawas() === 2)
-                ?: throw new RuntimeException('Tahap ini menunggu persetujuan Pengawas 2.'),
-            'approved_pengawas_2' => ($aktor->can('penghapusan-pinjaman.approve-pengawas') && $aktor->levelPengawas() === 1)
-                ?: throw new RuntimeException('Tahap final ini menunggu persetujuan Pengawas 1 (Ketua Pengawas).'),
-            default => throw new RuntimeException('Status pengajuan tidak valid.'),
-        };
-    }
-
-    private function levelPengawasPemilik(PengajuanPenghapusanPinjaman $locked): ?int
-    {
-        $locked->loadMissing('anggota.user');
-
-        return $locked->anggota?->user?->levelPengawas();
-    }
-
-    private function eksekusiApprovePengawas3(PengajuanPenghapusanPinjaman $locked, string $catatan, User $aktor): PengajuanPenghapusanPinjaman
-    {
-        $skipP2 = $this->levelPengawasPemilik($locked) === 2;
-
-        $payload = [
-            'status' => $skipP2 ? 'approved_pengawas_2' : 'approved_pengawas_3',
-            'approved_pengawas_3_by' => $aktor->id,
-            'approved_pengawas_3_at' => now(),
-            'catatan_pengawas_3' => $catatan,
-        ];
-
-        if ($skipP2) {
-            $payload['approved_pengawas_2_at'] = now();
-            $payload['catatan_pengawas_2'] = 'Dilewati otomatis (pinjaman milik Pengawas 2)';
+        if (! $aktor->can('penghapusan-pinjaman.approve-pengawas')) {
+            throw new RuntimeException('Hanya Badan Pengawas (Pengawas 1, 2, atau 3) yang dapat memproses pengajuan ini.');
         }
 
-        $locked->update($payload);
-
-        AuditLog::catat(
-            aksi: 'penghapusan_pinjaman_approve_pengawas_3',
-            keterangan: "Penghapusan pinjaman #{$locked->pinjaman_id} ({$locked->anggota->nama}) disetujui oleh Pengawas 3 ({$aktor->name}), diteruskan ke "
-                .($skipP2 ? 'Pengawas 1 (tahap Pengawas 2 dilewati agar tak self-approve).' : 'Pengawas 2.'),
-            dataLama: ['status' => 'diajukan'],
-            dataBaru: ['status' => $payload['status'], 'catatan_pengawas_3' => $catatan],
-            userId: $aktor->id,
-        );
-
-        return $locked->refresh();
-    }
-
-    private function eksekusiApprovePengawas2(PengajuanPenghapusanPinjaman $locked, string $catatan, User $aktor): PengajuanPenghapusanPinjaman
-    {
-        if (! $aktor->hasRole('super_admin') && $locked->approved_pengawas_3_by === $aktor->id) {
-            throw new RuntimeException('Akun Pengawas yang sama tidak dapat menyetujui lebih dari satu jenjang.');
+        $level = $aktor->levelPengawas();
+        if (! in_array($level, [1, 2, 3], true)) {
+            throw new RuntimeException('Akun Anda belum terhubung ke level Pengawas 1, 2, atau 3.');
         }
 
-        $skipP1 = $this->levelPengawasPemilik($locked) === 1;
-
-        $locked->update([
-            'status' => 'approved_pengawas_2',
-            'approved_pengawas_2_by' => $aktor->id,
-            'approved_pengawas_2_at' => now(),
-            'catatan_pengawas_2' => $catatan,
-        ]);
-
-        AuditLog::catat(
-            aksi: 'penghapusan_pinjaman_approve_pengawas_2',
-            keterangan: "Penghapusan pinjaman #{$locked->pinjaman_id} ({$locked->anggota->nama}) disetujui oleh Pengawas 2 ({$aktor->name}), "
-                .($skipP1 ? 'langsung difinalisasi karena pinjaman milik Pengawas 1.' : 'diteruskan ke Pengawas 1 (Ketua Pengawas).'),
-            dataLama: ['status' => 'approved_pengawas_3'],
-            dataBaru: ['status' => 'approved_pengawas_2', 'catatan_pengawas_2' => $catatan],
-            userId: $aktor->id,
-        );
-
-        if ($skipP1) {
-            return $this->eksekusiFinalisasiPenghapusan(
-                $locked->refresh(),
-                'Dilewati otomatis (pinjaman milik Pengawas 1); difinalisasi pada tahap Pengawas 2',
-                $aktor,
-                pengawas1By: null,
-            );
+        if ($pengajuan->sudahDisetujuiLevel($level)) {
+            throw new RuntimeException("Persetujuan Pengawas {$level} sudah tercatat pada pengajuan ini.");
         }
 
-        return $locked->refresh();
+        if (in_array($aktor->id, [
+            $pengajuan->approved_pengawas_1_by,
+            $pengajuan->approved_pengawas_2_by,
+            $pengajuan->approved_pengawas_3_by,
+        ], true)) {
+            throw new RuntimeException('Akun Pengawas yang sama tidak dapat menyetujui lebih dari satu slot.');
+        }
+
+        return $level;
     }
 
     /**
-     * Persetujuan final oleh Pengawas 1 (Ketua Pengawas):
+     * Finalisasi penghapusan pinjaman setelah ketiga Pengawas (1, 2, dan 3) menyetujui:
      * 1. Hitung ulang snapshot sisa pokok terkini (jaga bila ada angsuran masuk sebelum finalisasi).
      * 2. Tandai seluruh sisa angsuran & angsuran_percepatan belum_bayar -> dihapusbukukan.
      * 3. Tandai pinjaman -> dihapusbukukan.
      * 4. Opsi 4A: Nonaktifkan anggota & user agar tidak ditagih iuran wajib bulanan baru,
      *    namun simpanan lama tetap utuh mengendap sebagai kewajiban simpanan di Neraca.
      */
-    private function eksekusiApprovePengawas1Final(PengajuanPenghapusanPinjaman $locked, string $catatan, User $aktor): PengajuanPenghapusanPinjaman
-    {
-        if (
-            ! $aktor->hasRole('super_admin')
-            && in_array($aktor->id, [$locked->approved_pengawas_3_by, $locked->approved_pengawas_2_by], true)
-        ) {
-            throw new RuntimeException('Akun Pengawas yang sama tidak dapat menyetujui lebih dari satu jenjang.');
-        }
-
-        return $this->eksekusiFinalisasiPenghapusan($locked, $catatan, $aktor, pengawas1By: $aktor->id);
-    }
-
     private function eksekusiFinalisasiPenghapusan(
         PengajuanPenghapusanPinjaman $locked,
-        string $catatan,
         User $aktor,
-        ?int $pengawas1By,
+        string $statusSebelum = 'diajukan',
     ): PengajuanPenghapusanPinjaman {
         $pinjaman = Pinjaman::lockForUpdate()->findOrFail($locked->pinjaman_id);
         if ($pinjaman->status !== 'aktif') {
@@ -501,19 +470,16 @@ class PenghapusanPinjamanService
             'sisa_bunga' => $rincianAktual['sisa_bunga'],
             'sisa_total_tagihan' => $rincianAktual['sisa_total_tagihan'],
             'status' => 'disetujui',
-            'approved_pengawas_1_by' => $pengawas1By,
-            'approved_pengawas_1_at' => $waktuFinal,
-            'catatan_pengawas_1' => $catatan,
             'disetujui_pada' => $waktuFinal,
         ]);
 
         AuditLog::catat(
             aksi: 'penghapusan_pinjaman_disetujui_final',
-            keterangan: "Penghapusan pinjaman #{$pinjaman->id} ({$anggota->nama}) DISETUJUI FINAL oleh {$aktor->name} dengan dokumen {$nomorDokumen}. "
+            keterangan: "Penghapusan pinjaman #{$pinjaman->id} ({$anggota->nama}) DISETUJUI FINAL (3/3 Pengawas setuju, diselesaikan oleh {$aktor->name}) dengan dokumen {$nomorDokumen}. "
                 .'Sisa pokok dihapusbukukan: '.WaPesan::rupiah($rincianAktual['sisa_pokok'])
                 ." ({$rincianAktual['sisa_cicilan']}x angsuran). Status anggota diubah dari '{$statusAnggotaLama}' menjadi 'nonaktif' (simpanan tetap mengendap).",
             dataLama: [
-                'status_pengajuan' => 'approved_pengawas_2',
+                'status_pengajuan' => $statusSebelum,
                 'status_pinjaman' => 'aktif',
                 'status_anggota' => $statusAnggotaLama,
             ],
@@ -524,7 +490,7 @@ class PenghapusanPinjamanService
                 'status_anggota' => $anggota->status,
                 'sisa_pokok_dihapus' => $rincianAktual['sisa_pokok'],
                 'sisa_bunga_dibatalkan' => $rincianAktual['sisa_bunga'],
-                'catatan_pengawas_1' => $catatan,
+                'diselesaikan_oleh' => $aktor->name,
             ],
             userId: $aktor->id,
         );

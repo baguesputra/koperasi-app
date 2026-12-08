@@ -507,7 +507,7 @@ export default function Index({
                     show={ajukanOpen}
                     layout="split"
                     title="Ajukan Penghapusan Pinjaman"
-                    description="Pilih pinjaman menunggak / macet untuk proses persetujuan berjenjang."
+                    description="Pilih pinjaman menunggak / macet untuk persetujuan paralel 3 Pengawas."
                     onClose={() => setAjukanOpen(false)}
                     maxWidth="xl"
                 >

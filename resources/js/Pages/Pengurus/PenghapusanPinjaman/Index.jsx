@@ -137,7 +137,7 @@ export default function Index({
 
             <PageHeader
                 title="Penghapusan Pinjaman Menunggak"
-                subtitle={`Pengajuan oleh Ketua / Super Admin → Approval berjenjang Pengawas 3 → Pengawas 2 → Pengawas 1 • Peran Anda: ${peranSaya}`}
+                subtitle={`Pengajuan oleh Ketua / Super Admin → Approval paralel 3 Pengawas (Pengawas 1, 2, & 3) • Peran Anda: ${peranSaya}`}
             >
                 {bisaAjukan && (
                     <Button
@@ -191,7 +191,7 @@ export default function Index({
                     </div>
                     <div className="mt-2">
                         <p className="text-2xl font-bold text-slate-800 tabular-nums">{statistik.sedang_berjalan ?? 0}</p>
-                        <p className="text-xs text-slate-400 mt-1 truncate">Proses Pengawas 3 → 2 → 1</p>
+                        <p className="text-xs text-slate-400 mt-1 truncate">Approval Paralel 3/3 Pengawas</p>
                     </div>
                 </button>
 
@@ -416,7 +416,7 @@ export default function Index({
             <Drawer
                 show={drawerAjukanOpen}
                 title={targetPinjaman ? `Ajukan Penghapusan — ${targetPinjaman.anggota.nama}` : 'Ajukan Penghapusan Pinjaman'}
-                description="Penghapusan pinjaman menunggak oleh Ketua Koperasi / Super Admin (approval Pengawas 3 → 2 → 1)."
+                description="Penghapusan pinjaman menunggak oleh Ketua Koperasi / Super Admin (approval paralel 3 Pengawas)."
                 onClose={() => setDrawerAjukanOpen(false)}
                 maxWidth="xl"
             >
@@ -467,7 +467,7 @@ export default function Index({
                                 1. Hanya <strong>Sisa Pokok Pinjaman ({formatRupiah(targetPinjaman.sisa_pokok)})</strong> yang diakui sebagai Beban Penghapusan Pinjaman pada Laporan Laba Rugi / SHU dan mengurangi Piutang di Neraca (tanpa memotong saldo bank dua kali).
                             </p>
                             <p>
-                                2. Pengajuan diproses berjenjang mulai dari Pengawas 3 → Pengawas 2 → Pengawas 1. Saat disetujui final oleh Pengawas 1 (Ketua Pengawas), anggota dinonaktifkan agar tidak terbit tagihan iuran baru, namun simpanan lamanya tetap mengendap utuh.
+                                2. Pengajuan dikirim langsung ke ketiga Pengawas (Pengawas 1, 2, dan 3). Jika salah satu saja menolak, penagihan dilanjutkan. Jika seluruh 3 Pengawas setuju, anggota dinonaktifkan agar tidak terbit tagihan iuran baru, namun simpanan lamanya tetap mengendap utuh.
                             </p>
                         </div>
 
@@ -524,10 +524,10 @@ export default function Index({
                             </div>
                         </div>
 
-                        {/* Timeline 4 Jenjang */}
+                        {/* Timeline Persetujuan Paralel */}
                         <div className="rounded-xl bg-white border border-slate-200/80 p-4">
                             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                                Alur Persetujuan Berjenjang (Pengawas 3 → Pengawas 2 → Pengawas 1)
+                                Persetujuan Paralel 3 Pengawas ({detail.jumlah_pengawas_setuju ?? 0}/3 Setuju)
                             </h3>
                             {detail.status === 'ditolak' && (
                                 <div className="mb-3 rounded-xl bg-rose-50/90 border border-rose-200 p-3 text-xs text-rose-900 space-y-1">
@@ -619,7 +619,7 @@ export default function Index({
                                     />
                                 </FormField>
                                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                                    Penolakan oleh Pengawas 3, Pengawas 2, maupun Pengawas 1 (contoh alasan: <strong>Terus ditagih</strong>) langsung menghentikan pengajuan menjadi <strong>Ditolak</strong> dan pinjaman tetap aktif.
+                                    Penolakan oleh salah satu Pengawas saja (contoh alasan: <strong>Terus ditagih</strong>) langsung menghentikan pengajuan menjadi <strong>Ditolak</strong> dan penagihan angsuran dilanjutkan.
                                 </p>
                                 <div className="grid grid-cols-2 gap-3">
                                     <Button
@@ -635,9 +635,9 @@ export default function Index({
                                         disabled={formKeputusan.processing}
                                         onClick={submitApprove}
                                     >
-                                        {detail.status === 'approved_pengawas_2'
-                                            ? 'Setujui Final & Hapusbukukan'
-                                            : 'Setujui & Teruskan'}
+                                        {(detail.jumlah_pengawas_setuju ?? 0) >= 2
+                                            ? 'Setujui Final (3/3) & Hapusbukukan'
+                                            : 'Setujui Penghapusan'}
                                     </Button>
                                 </div>
                             </div>
