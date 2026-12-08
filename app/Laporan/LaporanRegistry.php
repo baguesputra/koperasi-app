@@ -489,7 +489,7 @@ class LaporanRegistry
             // ============ PINJAMAN ============
             'pinjaman-per-status' => [
                 'judul' => 'Rekap Pinjaman per Status',
-                'deskripsi' => 'Daftar pinjaman per status beserta sisa cicilan, posisi cicilan belum bayar, dan sisa tagihan.',
+                'deskripsi' => 'Rekap pinjaman per status beserta nominal, tenor, sisa cicilan, keterlambatan, dan sisa tagihan.',
                 'kategori' => 'Pinjaman',
                 'ikon' => 'hand-coins',
                 'filter' => ['tipe' => 'rentang', 'ekstra' => ['semua_periode', 'status_pinjaman', 'cabang']],
@@ -521,14 +521,62 @@ class LaporanRegistry
                         $q->whereHas('anggota', fn ($qq) => $qq->where('cabang', $r->input('cabang')));
                     }
 
+                    $hariIni = now()->startOfDay();
                     $totalNominal = 0.0;
+                    $totalNominalTerealisasi = 0.0;
+                    $totalSisaPokok = 0.0;
+                    $totalSisaBunga = 0.0;
                     $totalSisaTagihan = 0.0;
                     $totalSisaCicilan = 0;
                     $jumlahAktif = 0;
+                    $jumlahMenunggak = 0;
 
-                    $rows = $q->get()->values()->map(function ($p, $i) use (&$totalNominal, &$totalSisaTagihan, &$totalSisaCicilan, &$jumlahAktif) {
+                    $grupDefinisi = [
+                        'aktif' => [
+                            'judul' => 'Pinjaman Aktif (Berjalan)',
+                            'subtotal' => 'Subtotal Aktif',
+                            'statuses' => ['aktif'],
+                        ],
+                        'proses' => [
+                            'judul' => 'Proses Persetujuan & Pencairan',
+                            'subtotal' => 'Subtotal Proses',
+                            'statuses' => ['diajukan', 'approved_admin', 'approved_bendahara', 'approved_ketua'],
+                        ],
+                        'lunas' => [
+                            'judul' => 'Pinjaman Lunas',
+                            'subtotal' => 'Subtotal Lunas',
+                            'statuses' => ['lunas'],
+                        ],
+                        'dihapusbukukan' => [
+                            'judul' => 'Pinjaman Dihapusbukukan',
+                            'subtotal' => 'Subtotal Dihapusbukukan',
+                            'statuses' => ['dihapusbukukan'],
+                        ],
+                        'batal_tolak' => [
+                            'judul' => 'Ditolak / Dibatalkan (Tidak Terealisasi)',
+                            'subtotal' => 'Subtotal Ditolak / Dibatalkan',
+                            'statuses' => ['ditolak', 'dibatalkan'],
+                        ],
+                    ];
+
+                    $statusKeGrup = [];
+                    foreach ($grupDefinisi as $key => $defGrup) {
+                        foreach ($defGrup['statuses'] as $st) {
+                            $statusKeGrup[$st] = $key;
+                        }
+                    }
+
+                    $pinjamanList = $q->get()->values();
+                    $semuaItem = [];
+                    $itemPerGrup = [];
+
+                    foreach ($pinjamanList as $p) {
                         $nominal = round((float) $p->nominal, 2);
                         $totalNominal += $nominal;
+
+                        if (in_array($p->status, ['aktif', 'lunas', 'dihapusbukukan'], true)) {
+                            $totalNominalTerealisasi += $nominal;
+                        }
 
                         if ($p->status === 'aktif') {
                             $jumlahAktif++;
@@ -539,9 +587,22 @@ class LaporanRegistry
                             $belumNormal = $normal->where('status', 'belum_bayar');
                             $belumBaru = $baru->where('status', 'belum_bayar');
                             $sisaCount = $belumNormal->count() + $belumBaru->count();
+                            $sisaPokok = round((float) $belumNormal->sum('nominal_pokok') + (float) $belumBaru->sum('nominal_pokok'), 2);
+                            $sisaBunga = round((float) $belumNormal->sum('nominal_bunga') + (float) $belumBaru->sum('nominal_bunga'), 2);
                             $sisaTagihan = round((float) $belumNormal->sum('total_bayar') + (float) $belumBaru->sum('total_bayar'), 2);
 
+                            $terlambatCount = $belumNormal->concat($belumBaru)->filter(function ($a) use ($hariIni) {
+                                return $a->tanggal_jatuh_tempo !== null
+                                    && $a->tanggal_jatuh_tempo->copy()->startOfDay()->lt($hariIni);
+                            })->count();
+
+                            if ($terlambatCount > 0) {
+                                $jumlahMenunggak++;
+                            }
+
                             $totalSisaCicilan += $sisaCount;
+                            $totalSisaPokok += $sisaPokok;
+                            $totalSisaBunga += $sisaBunga;
                             $totalSisaTagihan += $sisaTagihan;
 
                             $sisaCicilanLabel = ($totalCicilan > 0 && $sisaCount > 0) ? "{$sisaCount}x" : '-';
@@ -559,45 +620,179 @@ class LaporanRegistry
                             } else {
                                 $cicilanBelumBayar = '-';
                             }
+
+                            if ($terlambatCount > 0 && $cicilanBelumBayar !== '-') {
+                                $cicilanBelumBayar .= ' (Terlambat)';
+                            }
+
                             $sisaTagihanCell = $sisaTagihan;
                         } else {
+                            $sisaCount = 0;
+                            $sisaTagihan = 0.0;
                             $sisaCicilanLabel = '-';
                             $cicilanBelumBayar = '-';
                             $sisaTagihanCell = '-';
                         }
 
-                        return [
-                            $i + 1,
-                            $p->anggota?->nama ?? '-',
-                            $p->anggota?->cabang ?: '-',
-                            $nominal,
-                            $p->tenor_bulan.' bln',
-                            self::STATUS_PINJAMAN[$p->status] ?? $p->status,
-                            self::tanggalId($p->tanggal_pengajuan),
-                            $sisaCicilanLabel,
-                            $cicilanBelumBayar,
-                            $sisaTagihanCell,
+                        $item = [
+                            'nama' => $p->anggota?->nama ?? '-',
+                            'cabang' => $p->anggota?->cabang ?: '-',
+                            'tgl_pengajuan' => self::tanggalId($p->tanggal_pengajuan),
+                            'status' => $p->status,
+                            'status_label' => self::STATUS_PINJAMAN[$p->status] ?? $p->status,
+                            'nominal' => $nominal,
+                            'tenor_label' => $p->tenor_bulan.' bln',
+                            'sisa_cicilan_label' => $sisaCicilanLabel,
+                            'sisa_count' => $sisaCount,
+                            'cicilan_belum_bayar' => $cicilanBelumBayar,
+                            'sisa_tagihan_cell' => $sisaTagihanCell,
+                            'sisa_tagihan' => $sisaTagihan,
                         ];
-                    })->all();
 
+                        $semuaItem[] = $item;
+                        $grupKey = $statusKeGrup[$p->status] ?? 'lainnya';
+                        $itemPerGrup[$grupKey][] = $item;
+                    }
+
+                    $grupDefinisiLengkap = $grupDefinisi + [
+                        'lainnya' => [
+                            'judul' => 'Status Lainnya',
+                            'subtotal' => 'Subtotal Lainnya',
+                            'statuses' => [],
+                        ],
+                    ];
+
+                    $grupTerisi = [];
+                    foreach ($grupDefinisiLengkap as $key => $defGrup) {
+                        if (! empty($itemPerGrup[$key])) {
+                            $grupTerisi[$key] = $defGrup;
+                        }
+                    }
+
+                    $pakaiGrouping = $statusFilter === null && count($grupTerisi) > 1;
+                    $rows = [];
+                    $gayaBaris = null;
+
+                    if ($pakaiGrouping) {
+                        $gayaBaris = [];
+                        foreach ($grupTerisi as $key => $defGrup) {
+                            $items = $itemPerGrup[$key];
+                            $rows[] = [$defGrup['judul'], null, null, null, null, null, null, null, null, null];
+                            $gayaBaris[] = 'section';
+
+                            $subNominal = 0.0;
+                            $subSisaCicilan = 0;
+                            $subSisaTagihan = 0.0;
+                            $adaAktifDiGrup = false;
+
+                            foreach ($items as $idx => $item) {
+                                $rows[] = [
+                                    $idx + 1,
+                                    $item['nama'],
+                                    $item['cabang'],
+                                    $item['tgl_pengajuan'],
+                                    $item['status_label'],
+                                    $item['nominal'],
+                                    $item['tenor_label'],
+                                    $item['sisa_cicilan_label'],
+                                    $item['cicilan_belum_bayar'],
+                                    $item['sisa_tagihan_cell'],
+                                ];
+                                $gayaBaris[] = 'data';
+
+                                $subNominal += $item['nominal'];
+                                if ($item['status'] === 'aktif') {
+                                    $adaAktifDiGrup = true;
+                                    $subSisaCicilan += $item['sisa_count'];
+                                    $subSisaTagihan += $item['sisa_tagihan'];
+                                }
+                            }
+
+                            $rows[] = [
+                                null,
+                                $defGrup['subtotal'],
+                                null,
+                                null,
+                                null,
+                                round($subNominal, 2),
+                                count($items).' pinjaman',
+                                $adaAktifDiGrup ? $subSisaCicilan.'x' : null,
+                                null,
+                                $adaAktifDiGrup ? round($subSisaTagihan, 2) : null,
+                            ];
+                            $gayaBaris[] = 'subtotal';
+                        }
+                    } else {
+                        foreach ($semuaItem as $idx => $item) {
+                            $rows[] = [
+                                $idx + 1,
+                                $item['nama'],
+                                $item['cabang'],
+                                $item['tgl_pengajuan'],
+                                $item['status_label'],
+                                $item['nominal'],
+                                $item['tenor_label'],
+                                $item['sisa_cicilan_label'],
+                                $item['cicilan_belum_bayar'],
+                                $item['sisa_tagihan_cell'],
+                            ];
+                        }
+                    }
+
+                    $totalPinjaman = count($semuaItem);
                     $totalNominal = round($totalNominal, 2);
+                    $totalNominalTerealisasi = round($totalNominalTerealisasi, 2);
+                    $totalSisaPokok = round($totalSisaPokok, 2);
+                    $totalSisaBunga = round($totalSisaBunga, 2);
                     $totalSisaTagihan = round($totalSisaTagihan, 2);
+
+                    if ($statusFilter === null && $jumlahAktif > 0) {
+                        $labelTotalPinjaman = "{$totalPinjaman} pinjaman ({$jumlahAktif} aktif"
+                            .($jumlahMenunggak > 0 ? ", {$jumlahMenunggak} menunggak" : '')
+                            .')';
+                    } elseif ($statusFilter === 'aktif' && $jumlahMenunggak > 0) {
+                        $labelTotalPinjaman = "{$totalPinjaman} pinjaman ({$jumlahMenunggak} menunggak)";
+                    } else {
+                        $labelTotalPinjaman = "{$totalPinjaman} pinjaman";
+                    }
+
+                    $ringkasan = [
+                        ['Total Pinjaman', $labelTotalPinjaman],
+                        $statusFilter === null
+                            ? ['Nominal Terealisasi (Cair)', self::rupiah($totalNominalTerealisasi)]
+                            : ['Total Nominal Pinjaman', self::rupiah($totalNominal)],
+                        ['Sisa Pokok Aktif (Neraca)', self::rupiah($totalSisaPokok)],
+                        ['Sisa Tagihan (Pokok + Bunga)', self::rupiah($totalSisaTagihan)],
+                    ];
+
                     $labelStatus = $statusFilter !== null ? ' berstatus '.self::STATUS_PINJAMAN[$statusFilter] : '';
-                    $catatan = $semuaPeriode
-                        ? "Mencakup seluruh pinjaman lintas tahun pengajuan{$labelStatus}; kolom Cicilan Belum Bayar menunjukkan nomor cicilan paling awal yang belum lunas."
-                        : "Mencakup pinjaman sesuai periode tanggal pengajuan{$labelStatus}; kolom Cicilan Belum Bayar menunjukkan nomor cicilan paling awal yang belum lunas.";
+                    $awalCatatan = $semuaPeriode
+                        ? "Mencakup seluruh pinjaman lintas tahun pengajuan{$labelStatus}."
+                        : "Mencakup pinjaman sesuai periode tanggal pengajuan{$labelStatus}.";
+                    $catatan = $awalCatatan
+                        .' Kolom Cicilan Belum Bayar menunjukkan cicilan paling awal yang belum lunas (ditandai Terlambat bila melewati jatuh tempo).'
+                        .' Sisa Pokok Aktif selaras dengan pos Pinjaman Beredar di Neraca (selisih terhadap Sisa Tagihan merupakan sisa bunga berjalan sebesar '
+                        .self::rupiah($totalSisaBunga).').';
 
                     return self::hasil(
-                        ['No', 'Nama', 'Cabang', 'Nominal', 'Tenor', 'Status', 'Tgl Pengajuan', 'Sisa Cicilan', 'Cicilan Belum Bayar', 'Sisa Tagihan'],
-                        [3, 9],
+                        ['No', 'Nama', 'Cabang', 'Tgl Pengajuan', 'Status', 'Nominal', 'Tenor', 'Sisa Cicilan', 'Cicilan Belum Bayar', 'Sisa Tagihan'],
+                        [5, 9],
                         $rows,
-                        [null, 'Total', null, $totalNominal, count($rows).' pinjaman', null, null, $jumlahAktif > 0 ? $totalSisaCicilan.'x' : null, null, $totalSisaTagihan],
                         [
-                            ['Total Pinjaman', count($rows).' pinjaman'.($statusFilter === null && $jumlahAktif > 0 ? " ({$jumlahAktif} aktif)" : '')],
-                            ['Total Nominal Pinjaman', self::rupiah($totalNominal)],
-                            ['Total Sisa Tagihan (Aktif)', self::rupiah($totalSisaTagihan)],
+                            null,
+                            $pakaiGrouping ? 'Total Keseluruhan' : 'Total',
+                            null,
+                            null,
+                            null,
+                            $totalNominal,
+                            $totalPinjaman.' pinjaman',
+                            $jumlahAktif > 0 ? $totalSisaCicilan.'x' : null,
+                            null,
+                            $totalSisaTagihan,
                         ],
-                        $catatan
+                        $ringkasan,
+                        $catatan,
+                        $gayaBaris
                     );
                 },
             ],

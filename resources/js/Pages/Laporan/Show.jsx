@@ -60,10 +60,14 @@ export default function Show({ laporan, filter, opsi, periodeLabel, hasil }) {
         return cell;
     };
 
+    const jumlahBarisData = hasil.gayaBaris
+        ? hasil.rows.filter((_, idx) => !['section', 'subtotal'].includes(hasil.gayaBaris[idx])).length
+        : hasil.rows.length;
+
     const gayaBaris = (ri) => (hasil.gayaBaris?.[ri] === 'section'
-        ? 'bg-white border-b border-slate-200/75'
+        ? 'bg-slate-50/90 border-y border-slate-200/80'
         : hasil.gayaBaris?.[ri] === 'subtotal'
-            ? 'bg-white font-bold border-y border-slate-200/80 text-[#0F1E36]'
+            ? 'bg-slate-50/40 font-bold border-y border-slate-200/80 text-[#0F1E36]'
             : 'border-b border-slate-100 last:border-0 hover:bg-[#F2FBF5] transition-colors');
 
     return (
@@ -261,7 +265,7 @@ export default function Show({ laporan, filter, opsi, periodeLabel, hasil }) {
             ) : (
                 <Card padding="none" className="overflow-hidden">
                     <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-baseline justify-between gap-2">
-                        <h2 className="text-sm font-bold text-slate-800 tabular-nums">{hasil.rows.length} baris data</h2>
+                        <h2 className="text-sm font-bold text-slate-800 tabular-nums">{jumlahBarisData} baris data</h2>
                         <p className="text-xs text-slate-500">Periode: <span className="font-bold text-slate-700">{periodeLabel}</span></p>
                     </div>
 
@@ -290,7 +294,7 @@ export default function Show({ laporan, filter, opsi, periodeLabel, hasil }) {
                                 <tbody className="bg-white">
                                     {hasil.rows.map((row, ri) => (
                                         hasil.gayaBaris?.[ri] === 'section' ? (
-                                            <tr key={ri} data-row-tone="section" className="bg-white border-b border-slate-200/75">
+                                            <tr key={ri} data-row-tone="section" className="bg-slate-50/90 border-y border-slate-200/80">
                                                 <td colSpan={hasil.kolom.length} className="px-4 pt-4 pb-2 text-[11px] font-extrabold uppercase tracking-wider text-[#0F1E36]">{row[0]}</td>
                                             </tr>
                                         ) : (
@@ -318,7 +322,7 @@ export default function Show({ laporan, filter, opsi, periodeLabel, hasil }) {
                     {(hasil.ringkasan?.length > 0 || hasil.catatan) && (
                         <div className="p-4 border-t border-slate-100 bg-white">
                             {hasil.ringkasan?.length > 0 && (
-                                <dl className="rounded-xl border border-slate-200/80 bg-white grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 overflow-hidden mb-2.5">
+                                <dl className={`rounded-xl border border-slate-200/80 bg-white grid grid-cols-1 sm:grid-cols-2 ${hasil.ringkasan.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} divide-y sm:divide-y-0 sm:divide-x divide-slate-100 overflow-hidden mb-2.5`}>
                                     {hasil.ringkasan?.map(([label, nilai]) => {
                                         const nilaiStr = String(nilai ?? '');
                                         const perluMask = nilaiStr.includes('Rp') || nilaiStr.includes('IDR');

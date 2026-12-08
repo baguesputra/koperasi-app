@@ -493,58 +493,99 @@ class LaporanTest extends TestCase
             'persentase_bunga' => 1, 'status' => 'approved_admin', 'tanggal_pengajuan' => $hariIni,
         ]);
 
-        // 1. Default (rentang tahun berjalan, semua status): A tidak masuk; B, C, D masuk.
+        // Pinjaman E: ditolak bulan ini (tidak masuk nominal terealisasi).
+        $anggotaE = $buatAnggota('ANG-PJM-E', 'Anggota Ditolak');
+        Pinjaman::create([
+            'anggota_id' => $anggotaE->id, 'nominal' => 2_000_000, 'tenor_bulan' => 4,
+            'persentase_bunga' => 1, 'status' => 'ditolak', 'tanggal_pengajuan' => $hariIni,
+        ]);
+
+        // 1. Default (rentang tahun berjalan, semua status): A tidak masuk; B, D, C, E masuk & terkelompok per status.
         $this->get(route('laporan.show', 'pinjaman-per-status'))
             ->assertOk()
             ->assertInertia(function ($page) {
                 $page->where('opsi.status_pinjaman.approved_admin', 'Disetujui Sekretaris')
                     ->where('opsi.status_pinjaman.aktif', 'Aktif')
-                    ->has('hasil.rows', 3);
+                    ->where('hasil.kolom', ['No', 'Nama', 'Cabang', 'Tgl Pengajuan', 'Status', 'Nominal', 'Tenor', 'Sisa Cicilan', 'Cicilan Belum Bayar', 'Sisa Tagihan'])
+                    ->where('hasil.rataKanan', [5, 9])
+                    ->has('hasil.rows', 12)
+                    ->has('hasil.gayaBaris', 12)
+                    ->where('hasil.rows.0.0', 'Pinjaman Aktif (Berjalan)')
+                    ->where('hasil.gayaBaris.0', 'section')
+                    ->where('hasil.totals.1', 'Total Keseluruhan')
+                    ->where('hasil.totals.5', 4_250_000)
+                    ->where('hasil.totals.6', '4 pinjaman')
+                    ->where('hasil.totals.7', '1x')
+                    ->where('hasil.totals.9', 505_000);
 
                 $rows = collect($page->toArray()['props']['hasil']['rows']);
-                $this->assertNull($rows->firstWhere(fn ($r) => $r[1] === 'Anggota Lintas Tahun'));
+                $this->assertNull($rows->firstWhere(fn ($r) => ($r[1] ?? null) === 'Anggota Lintas Tahun'));
 
-                $rowC = $rows->firstWhere(fn ($r) => $r[1] === 'Anggota Sudah Lunas');
-                $this->assertSame('Lunas', $rowC[5]);
+                $rowC = $rows->firstWhere(fn ($r) => ($r[1] ?? null) === 'Anggota Sudah Lunas');
+                $this->assertSame('Lunas', $rowC[4]);
+                $this->assertSame(500_000, $rowC[5]);
+                $this->assertSame('2 bln', $rowC[6]);
                 $this->assertSame('-', $rowC[7]);
                 $this->assertSame('-', $rowC[8]);
                 $this->assertSame('-', $rowC[9]);
 
-                $rowD = $rows->firstWhere(fn ($r) => $r[1] === 'Anggota Disetujui Sekretaris');
-                $this->assertSame('Disetujui Sekretaris', $rowD[5]);
+                $rowD = $rows->firstWhere(fn ($r) => ($r[1] ?? null) === 'Anggota Disetujui Sekretaris');
+                $this->assertSame('Disetujui Sekretaris', $rowD[4]);
                 $this->assertSame('-', $rowD[7]);
+
+                $rowSubTolak = $rows->firstWhere(fn ($r) => ($r[1] ?? null) === 'Subtotal Ditolak / Dibatalkan');
+                $this->assertSame(2_000_000, $rowSubTolak[5]);
+
+                $ringkasan = collect($page->toArray()['props']['hasil']['ringkasan'])->pluck(1, 0);
+                $this->assertSame('4 pinjaman (1 aktif)', $ringkasan['Total Pinjaman']);
+                $this->assertSame('Rp 1.500.000', $ringkasan['Nominal Terealisasi (Cair)']);
+                $this->assertSame('Rp 500.000', $ringkasan['Sisa Pokok Aktif (Neraca)']);
+                $this->assertSame('Rp 505.000', $ringkasan['Sisa Tagihan (Pokok + Bunga)']);
             });
 
-        // 2. Filter status aktif pada rentang default: hanya B tampil.
+        // 2. Filter status aktif pada rentang default: tampil flat (tanpa grouping) & hanya B tampil.
         $this->get(route('laporan.show', ['jenis' => 'pinjaman-per-status', 'status_pinjaman' => 'aktif']))
             ->assertOk()
             ->assertInertia(function ($page) {
-                $page->has('hasil.rows', 1)
+                $page->where('hasil.gayaBaris', null)
+                    ->has('hasil.rows', 1)
                     ->where('hasil.rows.0.1', 'Anggota Percepatan Aktif')
+                    ->where('hasil.rows.0.4', 'Aktif')
+                    ->where('hasil.rows.0.5', 1_000_000)
+                    ->where('hasil.rows.0.6', '2 bln')
                     ->where('hasil.rows.0.7', '1x')
                     ->where('hasil.rows.0.8', 'Pelunasan Total')
-                    ->where('hasil.rows.0.9', 505000);
+                    ->where('hasil.rows.0.9', 505_000);
             });
 
-        // 3. Filter status aktif + semua_periode=1: A dan B tampil.
+        // 3. Filter status aktif + semua_periode=1: A dan B tampil dengan indikator terlambat pada A & Sisa Pokok Rp 1.100.000.
         $this->get(route('laporan.show', ['jenis' => 'pinjaman-per-status', 'status_pinjaman' => 'aktif', 'semua_periode' => 1]))
             ->assertOk()
             ->assertInertia(function ($page) {
                 $page->where('periodeLabel', 'Semua Periode')
                     ->where('filter.semua_periode', '1')
+                    ->where('hasil.gayaBaris', null)
                     ->has('hasil.rows', 2)
                     ->where('hasil.rows.0.1', 'Anggota Lintas Tahun')
+                    ->where('hasil.rows.0.5', 1_000_000)
+                    ->where('hasil.rows.0.6', '5 bln')
                     ->where('hasil.rows.0.7', '3x')
-                    ->where('hasil.rows.0.8', 'Cicilan ke-2')
-                    ->where('hasil.rows.0.9', 630000)
+                    ->where('hasil.rows.0.8', 'Cicilan ke-2 (Terlambat)')
+                    ->where('hasil.rows.0.9', 630_000)
+                    ->where('hasil.totals.5', 2_000_000)
                     ->where('hasil.totals.7', '4x')
-                    ->where('hasil.totals.9', 1135000);
+                    ->where('hasil.totals.9', 1_135_000);
+
+                $ringkasan = collect($page->toArray()['props']['hasil']['ringkasan'])->pluck(1, 0);
+                $this->assertSame('2 pinjaman (1 menunggak)', $ringkasan['Total Pinjaman']);
+                $this->assertSame('Rp 1.100.000', $ringkasan['Sisa Pokok Aktif (Neraca)']);
             });
 
-        // 4. Filter status approved_admin.
+        // 4. Filter status approved_admin tampil flat.
         $this->get(route('laporan.show', ['jenis' => 'pinjaman-per-status', 'status_pinjaman' => 'approved_admin']))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
+                ->where('hasil.gayaBaris', null)
                 ->has('hasil.rows', 1)
                 ->where('hasil.rows.0.1', 'Anggota Disetujui Sekretaris'));
 
@@ -553,9 +594,13 @@ class LaporanTest extends TestCase
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->where('filter.status_pinjaman', '')
-                ->has('hasil.rows', 3));
+                ->has('hasil.rows', 12));
 
-        // 6. Export Excel & PDF dengan filter aktif + semua_periode=1 berjalan mulus.
+        // 6. Export Excel & PDF dengan mode grouping dan filter aktif berjalan mulus.
+        $this->get(route('laporan.pdf', ['jenis' => 'pinjaman-per-status', 'semua_periode' => 1]))
+            ->assertOk();
+        $this->get(route('laporan.export', ['jenis' => 'pinjaman-per-status', 'semua_periode' => 1]))
+            ->assertOk();
         $this->get(route('laporan.pdf', ['jenis' => 'pinjaman-per-status', 'status_pinjaman' => 'aktif', 'semua_periode' => 1]))
             ->assertOk();
         $this->get(route('laporan.export', ['jenis' => 'pinjaman-per-status', 'status_pinjaman' => 'aktif', 'semua_periode' => 1]))
