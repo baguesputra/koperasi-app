@@ -111,7 +111,7 @@ class PortalDashboardTest extends TestCase
             'tanggal_jadi_anggota' => now()->subYears(2),
         ]);
 
-        // 1. Belum ada pinjaman aktif -> Dashboard tidak menerima tabelTenor, Ajukan menerima saldo & ketentuan tenor
+        // 1. Belum ada pinjaman aktif -> Dashboard & Ajukan sama-sama tidak membocorkan tabelTenor, Ajukan mengirim saldo & tenorMaksimalLimit anggota
         $this->actingAs($anggota->user);
 
         $resKosong = $this->get(route('portal.dashboard'))->assertOk();
@@ -123,7 +123,8 @@ class PortalDashboardTest extends TestCase
         $propsAjukan = $resAjukan->viewData('page')['props'];
         $this->assertGreaterThan(0, $propsAjukan['limitTersedia']);
         $this->assertGreaterThan(0, $propsAjukan['limitMaksimal']);
-        $this->assertNotEmpty($propsAjukan['tabelTenor']);
+        $this->assertArrayNotHasKey('tabelTenor', $propsAjukan);
+        $this->assertGreaterThan(0, $propsAjukan['tenorMaksimalLimit']);
         $this->assertArrayHasKey('bolehAjukanLimit', $propsAjukan);
 
         // 2. Memiliki pinjaman aktif -> pinjamanAktifList menyertakan sisa_angsuran, total_angsuran, & sisa_total_bayar

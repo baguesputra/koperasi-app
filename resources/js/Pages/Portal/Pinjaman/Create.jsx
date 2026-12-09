@@ -42,7 +42,7 @@ export default function Create({
     sisaAngsuranAktif,
     cicilanPokokAktif,
     bolehAjukanLimit = false,
-    tabelTenor = [],
+    tenorMaksimalLimit = null,
     rekeningTersimpan = [],
     poinSyarat = [],
     versiSyarat = '',
@@ -102,7 +102,7 @@ export default function Create({
     const ringkasanRef = useRef(null);
 
     const startFeatureTour = useFeatureTour('pinjaman', auth?.user?.id, [
-        { element: '[data-tour="pinjaman-saldo"]', popover: { title: 'Saldo & Plafon Pinjaman', description: 'Lihat saldo pinjaman yang siap diajukan beserta plafon maksimal keanggotaan Anda.' } },
+        { element: '[data-tour="pinjaman-saldo"]', popover: { title: 'Saldo & Plafon Pinjaman', description: 'Lihat saldo pinjaman yang siap diajukan, plafon maksimal, beserta ketentuan tenor plafon Anda.' } },
         { element: '[data-tour="pinjaman-nominal"]', popover: { title: 'Nominal Pinjaman', description: 'Masukkan nominal pinjaman sesuai saldo pinjaman tersedia.' } },
         { element: '[data-tour="pinjaman-tenor"]', waitForElement: 30000, popover: { title: 'Tenor Cicilan', description: 'Isi nominal, tunggu validasi, lalu pilih lama cicilan.' } },
         { element: '[data-tour="pinjaman-summary"]', waitForElement: 30000, popover: { title: 'Ringkasan Pengajuan', description: 'Isi keperluan dan rekening pencairan.' } },
@@ -118,7 +118,14 @@ export default function Create({
             <AnggotaLayout mobileTitle="Ajukan Pinjaman" backHref={route('portal.dashboard')}>
                 <Head title="Ajukan Pinjaman" />
                 <div className="max-w-2xl mx-auto">
-                    <PortalPageHeader backHref={route('portal.dashboard')} />
+                    <PortalPageHeader
+                        backHref={route('portal.dashboard')}
+                        breadcrumbs={[
+                            { label: 'Beranda', href: route('portal.dashboard') },
+                            { label: 'Pinjaman' },
+                            { label: 'Ajukan Pinjaman' },
+                        ]}
+                    />
                     <Card tone="warning" padding="lg" className="flex items-start gap-3">
                         <AlertCircle className="text-amber-600 shrink-0 mt-0.5" size={22} aria-hidden="true" />
                         <div>
@@ -262,24 +269,6 @@ export default function Create({
 
     const opsiTenor = tenorMaksimal ? Array.from({ length: tenorMaksimal }, (_, i) => i + 1) : [];
 
-    const tanggaTenor = useMemo(() => {
-        const rungs = [];
-        (tabelTenor || []).forEach((t) => {
-            const tenor = Number(t.tenor_maksimal_bulan);
-            const terakhir = rungs[rungs.length - 1];
-            if (terakhir && terakhir.tenor === tenor) {
-                terakhir.nominal_max = Number(t.nominal_max);
-            } else {
-                rungs.push({
-                    nominal_min: Number(t.nominal_min),
-                    nominal_max: Number(t.nominal_max),
-                    tenor,
-                });
-            }
-        });
-        return rungs;
-    }, [tabelTenor]);
-
     const nominalAngka = Math.max(0, Number(nominal || 0));
     const nominalValidUntukRail = nominalAngka > 0 && nominalAngka <= (limitTersedia || 0) ? nominalAngka : 0;
 
@@ -318,8 +307,14 @@ export default function Create({
             <PortalPageHeader
                 backHref={route('portal.dashboard')}
                 backLabel="Batal, kembali ke Beranda"
+                breadcrumbs={[
+                    { label: 'Beranda', href: route('portal.dashboard') },
+                    { label: 'Pinjaman' },
+                    { label: modeEdit ? 'Ubah Pengajuan' : 'Ajukan Pinjaman' },
+                ]}
                 onStartTour={!modeEdit ? startFeatureTour : null}
                 tourLabel="Cara Mengisi"
+                className="mb-3.5"
             />
 
             {modeEdit && pinjamanEdit && (
@@ -343,9 +338,9 @@ export default function Create({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                <div className="lg:col-span-2 space-y-5">
-                    {/* Kartu Saldo & Plafon Pinjaman (Navy Hero) */}
-                    <section data-tour="pinjaman-saldo" className="pd-band">
+                <div className="lg:col-span-2 space-y-3.5">
+                    {/* Kartu Saldo & Plafon Pinjaman Minimalis */}
+                    <section data-tour="pinjaman-saldo" className="pd-band pd-band--compact">
                         <div className="pd-band__header">
                             <span className="pd-band__status-pill">
                                 <span className="pd-band__status-dot" aria-hidden="true" />
@@ -357,45 +352,51 @@ export default function Create({
                                 onClick={alihNominal}
                                 aria-label={nominalTampil ? 'Sembunyikan saldo' : 'Tampilkan saldo'}
                                 title={nominalTampil ? 'Sembunyikan saldo' : 'Tampilkan saldo'}
-                                className="pd-band__toggle pd-focus"
+                                className="pd-band__toggle pd-focus !min-h-[26px] !px-2.5"
                             >
-                                {nominalTampil ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
+                                {nominalTampil ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
                                 <span className="pd-band__toggle-label">
                                     {nominalTampil ? 'Sembunyikan' : 'Tampilkan'}
                                 </span>
                             </button>
                         </div>
 
-                        <div className="pd-band__figures">
-                            <div className="pd-band__figure">
-                                <p className="pd-band__label">Total Saldo Pinjaman</p>
-                                <p className="pd-band__value pd-band__value--accent">
+                        <div
+                            className={`relative z-[1] grid grid-cols-2 ${tenorMaksimalLimit ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-x-4 gap-y-2.5 pt-2.5 border-t border-white/10`}
+                        >
+                            <div className={tenorMaksimalLimit ? 'col-span-2 sm:col-span-1 min-w-0' : 'min-w-0'}>
+                                <p className="text-[11px] font-medium text-slate-300/80 leading-tight">
+                                    Total Saldo Pinjaman
+                                </p>
+                                <p className="mt-0.5 text-lg sm:text-xl font-bold text-emerald-300 tabular-nums leading-tight truncate">
                                     <Nominal nilai={limitTersedia} tampil={nominalTampil} />
                                 </p>
-                                <p className="pd-band__note">
+                                <p className="mt-0.5 text-[11px] text-slate-300/70 truncate">
                                     {nominalValidUntukRail > 0 ? (
                                         <>
-                                            Sisa setelah pengajuan:{' '}
+                                            Sisa:{' '}
                                             <Nominal
                                                 nilai={Math.max(0, (limitTersedia || 0) - nominalValidUntukRail)}
                                                 tampil={nominalTampil}
                                             />
                                         </>
                                     ) : (
-                                        'Saldo siap diajukan saat ini'
+                                        'Siap diajukan'
                                     )}
                                 </p>
                             </div>
 
-                            <div className="pd-band__figure pd-band__figure--end">
-                                <p className="pd-band__label">Plafon Maksimal Anda</p>
-                                <p className="pd-band__value">
+                            <div className={`${tenorMaksimalLimit ? 'sm:pl-4 sm:border-l sm:border-white/10' : 'pl-3 border-l border-white/10 sm:pl-4'} min-w-0`}>
+                                <p className="text-[11px] font-medium text-slate-300/80 leading-tight">
+                                    Plafon Maksimal Anda
+                                </p>
+                                <p className="mt-0.5 text-base sm:text-lg font-bold text-white tabular-nums leading-tight truncate">
                                     <Nominal nilai={limitMaksimal} tampil={nominalTampil} />
                                 </p>
-                                <p className="pd-band__note">
+                                <p className="mt-0.5 text-[11px] text-slate-300/70 truncate">
                                     {sisaAngsuranAktif > 0 ? (
                                         <>
-                                            Dikurangi {sisaAngsuranAktif}x pokok aktif (
+                                            &minus;{sisaAngsuranAktif}x pokok (
                                             <Nominal
                                                 nilai={sisaAngsuranAktif * cicilanPokokAktif}
                                                 tampil={nominalTampil}
@@ -407,14 +408,34 @@ export default function Create({
                                             href={route('portal.pengajuan-limit.create')}
                                             className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-semibold transition-colors"
                                         >
-                                            <span>Ajukan tambah limit</span>
-                                            <ArrowRight size={12} aria-hidden="true" />
+                                            <span>Tambah limit</span>
+                                            <ArrowRight size={11} aria-hidden="true" />
                                         </Link>
                                     ) : (
-                                        'Sesuai masa keanggotaan & limit aktif'
+                                        'Limit aktif Anda'
                                     )}
                                 </p>
                             </div>
+
+                            {tenorMaksimalLimit && (
+                                <div className="pl-3 border-l border-white/10 sm:pl-4 min-w-0">
+                                    <p className="text-[11px] font-medium text-slate-300/80 leading-tight">
+                                        Ketentuan Tenor
+                                    </p>
+                                    <p className="mt-0.5 text-base sm:text-lg font-bold text-white tabular-nums leading-tight">
+                                        Maks. {tenorMaksimalLimit} bln
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] truncate">
+                                        {nominalValid && tenorMaksimal ? (
+                                            <span className="font-semibold text-emerald-300 tabular-nums">
+                                                Nominal ini: maks. {tenorMaksimal} bln
+                                            </span>
+                                        ) : (
+                                            <span className="text-slate-300/70">Sesuai nominal</span>
+                                        )}
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     </section>
 
@@ -567,66 +588,7 @@ export default function Create({
                 </div>
 
                 {/* Sidebar Kanan Ramping (Tanpa Navy Ganda) */}
-                <div className="space-y-4 lg:sticky lg:top-24">
-                    {tanggaTenor.length > 0 && (
-                        <section data-tour="plafon-rules" className="pd-card">
-                            <div className="pd-card__head">
-                                <div>
-                                    <h2>Ketentuan pinjaman</h2>
-                                    <p className="pd-card__note">
-                                        Batas nominal dan tenor maksimal
-                                    </p>
-                                </div>
-                            </div>
-
-                            <ol className="pd-ladder">
-                                {tanggaTenor.map((r, i) => {
-                                    const isCurrentLimit =
-                                        limitMaksimal > 0 &&
-                                        limitMaksimal >= r.nominal_min &&
-                                        limitMaksimal <= r.nominal_max;
-                                    const isInputInRung =
-                                        nominalValidUntukRail > 0 &&
-                                        nominalValidUntukRail >= r.nominal_min &&
-                                        nominalValidUntukRail <= r.nominal_max;
-
-                                    return (
-                                        <li
-                                            key={i}
-                                            className={`pd-rung ${
-                                                isInputInRung || isCurrentLimit ? 'pd-rung--active' : ''
-                                            }`.trim()}
-                                        >
-                                            <span className="pd-rung__nominal">
-                                                <span>
-                                                    {formatRupiah(r.nominal_min)}
-                                                    {r.nominal_max > r.nominal_min ? (
-                                                        <>
-                                                            {' '}
-                                                            &ndash; {formatRupiah(r.nominal_max)}
-                                                        </>
-                                                    ) : null}
-                                                </span>
-                                                {isInputInRung ? (
-                                                    <span className="pd-rung__badge">Pilihan Anda</span>
-                                                ) : isCurrentLimit ? (
-                                                    <span className="pd-rung__badge">Limit Anda</span>
-                                                ) : null}
-                                            </span>
-                                            <span className="pd-rung__tenor">
-                                                Maks. {r.tenor} bulan
-                                            </span>
-                                        </li>
-                                    );
-                                })}
-                            </ol>
-
-                            <p className="pd-card__foot">
-                                Pengajuan diproses berjenjang oleh Sekretaris, Bendahara, hingga Ketua Koperasi.
-                            </p>
-                        </section>
-                    )}
-
+                <div className="space-y-4 lg:sticky lg:top-8">
                     <Card padding="lg" className="space-y-4">
                         <div>
                             <div className="flex items-center gap-2">

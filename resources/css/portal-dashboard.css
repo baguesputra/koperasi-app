@@ -243,6 +243,19 @@ html {
     }
 }
 
+.pd-band--compact {
+    padding: 0.85rem 1rem;
+    gap: 0.65rem;
+    border-radius: 16px;
+}
+
+@media (min-width: 40rem) {
+    .pd-band--compact {
+        padding: 0.9rem 1.25rem;
+        gap: 0.65rem;
+    }
+}
+
 /* Header bar inside the card: Status Pill on left, Privacy Toggle on right */
 .pd-band__header {
     position: relative;
