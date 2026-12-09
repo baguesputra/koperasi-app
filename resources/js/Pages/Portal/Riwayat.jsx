@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle,
     ArrowDownCircle,
-    ArrowLeft,
     ArrowRight,
     ArrowUpCircle,
     CheckCircle2,
@@ -26,6 +25,7 @@ import {
 } from 'lucide-react';
 import Card from '@/Components/ui/Card';
 import Nominal, { usePrivasiNominal } from '@/Components/ui/Nominal';
+import PortalPageHeader from '@/Components/ui/PortalPageHeader';
 import ShuNotifikasiCard from '@/Pages/Portal/Partials/ShuNotifikasiCard';
 
 const VALID_TABS = ['pinjaman', 'simpanan', 'tabungan', 'shu'];
@@ -218,25 +218,24 @@ export default function Riwayat({
             <Head title="Riwayat Keuangan" />
 
             {/* Desktop Top Bar */}
-            <div className="hidden sm:flex items-center justify-between gap-4 mb-5">
-                <Link
-                    href={route('portal.dashboard')}
-                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-brand-navy transition-colors"
-                >
-                    <ArrowLeft size={16} aria-hidden="true" />
-                    Kembali ke Beranda
-                </Link>
-
-                <button
-                    type="button"
-                    onClick={alihNominal}
-                    aria-pressed={nominalTampil}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:text-brand-navy hover:border-slate-300 shadow-xs transition-colors cursor-pointer"
-                >
-                    {nominalTampil ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                    <span>{nominalTampil ? 'Sembunyikan Nominal' : 'Tampilkan Nominal'}</span>
-                </button>
-            </div>
+            <PortalPageHeader
+                backHref={route('portal.dashboard')}
+                breadcrumbs={[
+                    { label: 'Beranda', href: route('portal.dashboard') },
+                    { label: 'Riwayat Keuangan' },
+                ]}
+                rightExtra={
+                    <button
+                        type="button"
+                        onClick={alihNominal}
+                        aria-pressed={nominalTampil}
+                        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-slate-200/95 bg-white text-xs font-semibold text-slate-700 hover:text-brand-navy hover:border-slate-300 shadow-[0_1px_2px_rgba(15,30,54,0.05)] transition-colors cursor-pointer"
+                    >
+                        {nominalTampil ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                        <span>{nominalTampil ? 'Sembunyikan Nominal' : 'Tampilkan Nominal'}</span>
+                    </button>
+                }
+            />
 
             <div className="space-y-5">
                 {/* Executive Navy Portfolio Hero + Single Unified Card Navigation */}

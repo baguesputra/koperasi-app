@@ -79,16 +79,19 @@ export default function AnggotaLayout({
                 }`}
             >
                 <div className="shell-nav__inner">
-                    <Link href={route('portal.dashboard')} className="shell-brand" aria-label="Beranda Portal Koperasi">
-                        <img
-                            src="/images/logo-ui.webp"
-                            alt=""
-                            width="42"
-                            height="42"
-                            className="shell-brand__logo"
-                        />
-                        <span className="shell-brand__name">Koperasi App</span>
-                    </Link>
+                    <div className="shell-brand-wrap">
+                        <Link href={route('portal.dashboard')} className="shell-brand" aria-label="Beranda Portal Koperasi">
+                            <img
+                                src="/images/logo-ui.webp"
+                                alt=""
+                                width="52"
+                                height="52"
+                                className="shell-brand__logo"
+                            />
+                            <span className="shell-brand__name">Koperasi App</span>
+                        </Link>
+                        <span className="shell-brand-tag hidden sm:inline-flex">Portal Anggota</span>
+                    </div>
 
                     <div className="relative" ref={dropdownRef}>
                         <button
@@ -215,7 +218,7 @@ export default function AnggotaLayout({
                 />
             )}
 
-            <main className="flex-1 w-full max-w-7xl sm:mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-32 sm:pb-12">
+            <main className="flex-1 w-full max-w-7xl sm:mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-32 sm:pb-12">
                 <div className="mx-auto w-full max-w-lg sm:max-w-none">
                     {children}
                 </div>

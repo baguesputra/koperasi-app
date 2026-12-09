@@ -30,6 +30,7 @@ import Nominal, { usePrivasiNominal } from '@/Components/ui/Nominal';
 import PwaInstallPrompt from '@/Components/ui/PwaInstallPrompt';
 import { withIdempotencyKey } from '@/Utils/idempotency';
 import ShuNotifikasiCard from './Partials/ShuNotifikasiCard';
+import DashboardClock from '@/Components/ui/DashboardClock';
 import PinCodeInput from '@/Components/security/PinCodeInput';
 
 const statusPengajuanLabel = {
@@ -597,6 +598,10 @@ export default function Dashboard({
                 ================================================== */}
                 <div className="pd-head">
                     <div>
+                        <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-brand-green-dark mb-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-brand-green" aria-hidden="true" />
+                            Portal Anggota &bull; Beranda
+                        </p>
                         <h1>
                             {salamWaktu}, {anggota.nama}
                         </h1>
@@ -604,12 +609,7 @@ export default function Dashboard({
                             Pantau saldo simpanan dan kelola fasilitas pinjaman Anda di satu tempat.
                         </p>
                     </div>
-                    {tanggalHariIni ? (
-                        <span className="pd-head__date">
-                            <CalendarDays size={13} aria-hidden="true" />
-                            {tanggalHariIni}
-                        </span>
-                    ) : null}
+                    <DashboardClock />
                 </div>
 
                 {/* =================================================

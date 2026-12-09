@@ -2,7 +2,6 @@ import AnggotaLayout from '@/Layouts/AnggotaLayout';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import {
-    ArrowLeft,
     Calendar,
     Check,
     CheckCircle2,
@@ -27,6 +26,7 @@ import UbahPinDrawer from '@/Components/security/UbahPinDrawer';
 import Button from '@/Components/ui/Button';
 import Card from '@/Components/ui/Card';
 import FotoAnggota from '@/Components/ui/FotoAnggota';
+import PortalPageHeader from '@/Components/ui/PortalPageHeader';
 import { usePrivacy } from '@/Contexts/PrivacyContext';
 import HapusRekeningModal from '@/Pages/Portal/Partials/HapusRekeningModal';
 import RekeningInlineForm from '@/Pages/Portal/Partials/RekeningInlineForm';
@@ -165,13 +165,13 @@ export default function Profil({ anggota, rekening = [], shuTerbaru = null }) {
         <AnggotaLayout mobileTitle="Profil Saya" backHref={route('portal.dashboard')}>
             <Head title="Profil Anggota" />
 
-            <Link
-                href={route('portal.dashboard')}
-                className="hidden sm:inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-brand-navy mb-4 transition-colors"
-            >
-                <ArrowLeft size={16} aria-hidden="true" />
-                Kembali ke Beranda
-            </Link>
+            <PortalPageHeader
+                backHref={route('portal.dashboard')}
+                breadcrumbs={[
+                    { label: 'Beranda', href: route('portal.dashboard') },
+                    { label: 'Profil Saya' },
+                ]}
+            />
 
             {flash?.status && !statusDitutup && (
                 <div

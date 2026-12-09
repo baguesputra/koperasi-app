@@ -186,6 +186,11 @@ export default function Create({ pinjaman }) {
             <PortalPageHeader
                 backHref={route('portal.dashboard')}
                 backLabel="Batal, kembali ke Beranda"
+                breadcrumbs={[
+                    { label: 'Beranda', href: route('portal.dashboard') },
+                    { label: 'Pinjaman' },
+                    { label: 'Ubah Tenor' },
+                ]}
                 onStartTour={startTour}
                 tourLabel="Cara Mengisi"
             />
@@ -539,7 +544,14 @@ function Peringatan({ judul, pesan }) {
         <AnggotaLayout mobileTitle="Perubahan Tenor" backHref={route('portal.dashboard')}>
             <Head title="Perubahan Tenor" />
             <div className="max-w-2xl mx-auto">
-                <PortalPageHeader backHref={route('portal.dashboard')} />
+                <PortalPageHeader
+                    backHref={route('portal.dashboard')}
+                    breadcrumbs={[
+                        { label: 'Beranda', href: route('portal.dashboard') },
+                        { label: 'Pinjaman' },
+                        { label: 'Ubah Tenor' },
+                    ]}
+                />
                 <Card tone="warning" padding="lg" className="flex items-start gap-3">
                     <AlertCircle size={22} aria-hidden="true" className="text-amber-600 shrink-0 mt-0.5" />
                     <div>

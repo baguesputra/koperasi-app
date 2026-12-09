@@ -137,6 +137,11 @@ export default function Create({
             <PortalPageHeader
                 backHref={route('portal.dashboard')}
                 backLabel="Kembali ke Beranda"
+                breadcrumbs={[
+                    { label: 'Beranda', href: route('portal.dashboard') },
+                    { label: 'Pinjaman' },
+                    { label: 'Tambah Limit' },
+                ]}
                 onStartTour={startTour}
                 tourLabel="Cara Mengisi"
             />
