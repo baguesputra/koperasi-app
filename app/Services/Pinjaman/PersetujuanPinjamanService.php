@@ -325,93 +325,105 @@ class PersetujuanPinjamanService
         $buktiBytes = $buktiTransfer ? $buktiTransfer->get() : null;
         $fileMeta = $buktiTransfer ? $this->simpanBuktiPrivat($buktiTransfer, $tglCair) : null;
 
-        $nominalFinal = (float) ($pinjaman->nominal_disetujui ?? $pinjaman->nominal);
-        $tenorFinal = (int) ($pinjaman->tenor_disetujui ?? $pinjaman->tenor_bulan);
+        $nominalFinal = 0.0;
+        $tenorFinal = 0;
         $kasSebelum = 0.0;
         $saldoBank = 0.0;
-        $nomorDokumen = $pinjaman->nomor_dokumen
-            ?? app(PenomoranDokumenService::class)->berikutnya(
-                PenomoranDokumenService::JENIS_PINJAMAN,
-                $tglCair
-            );
 
-        DB::transaction(function () use ($pinjaman, $catatan, $nomorDokumen, $nominalFinal, $tenorFinal, $tglCair, $fileMeta, $aktorId, &$kasSebelum, &$saldoBank) {
-            $pinjamanLocked = Pinjaman::lockForUpdate()->findOrFail($pinjaman->id);
-            if ($pinjamanLocked->status !== 'approved_ketua') {
-                throw new RuntimeException('Status pinjaman sudah berubah. Muat ulang daftar pencairan.');
-            }
+        try {
+            DB::transaction(function () use ($pinjaman, $catatan, $tglCair, $fileMeta, $aktorId, &$nominalFinal, &$tenorFinal, &$kasSebelum, &$saldoBank) {
+                $pinjamanLocked = Pinjaman::with('anggota')->lockForUpdate()->findOrFail($pinjaman->id);
+                if ($pinjamanLocked->status !== 'approved_ketua') {
+                    throw new RuntimeException('Status pinjaman sudah berubah. Muat ulang daftar pencairan.');
+                }
 
-            $kas = KasKoperasi::lockForUpdate()->firstOrFail();
-            $kasSebelum = $this->jurnalKas->saldoOperasional($kas);
-            $saldoBank = (float) $kas->saldo_bank;
+                $nominalFinal = (float) ($pinjamanLocked->nominal_disetujui ?? $pinjamanLocked->nominal);
+                $tenorFinal = (int) ($pinjamanLocked->tenor_disetujui ?? $pinjamanLocked->tenor_bulan);
 
-            if ($nominalFinal > $saldoBank) {
-                throw new RuntimeException(
-                    'Melebihi saldo bank. Saldo bank saat ini: '.WaPesan::rupiah($saldoBank)
-                    .', nominal dicairkan: '.WaPesan::rupiah($nominalFinal).'.'
+                $kas = KasKoperasi::lockForUpdate()->firstOrFail();
+                $kasSebelum = $this->jurnalKas->saldoOperasional($kas);
+                $saldoBank = (float) $kas->saldo_bank;
+
+                if ($nominalFinal > $saldoBank) {
+                    throw new RuntimeException(
+                        'Melebihi saldo bank. Saldo bank saat ini: '.WaPesan::rupiah($saldoBank)
+                        .', nominal dicairkan: '.WaPesan::rupiah($nominalFinal).'.'
+                    );
+                }
+
+                $nomorDokumen = $pinjamanLocked->nomor_dokumen
+                    ?? app(PenomoranDokumenService::class)->berikutnya(
+                        PenomoranDokumenService::JENIS_PINJAMAN,
+                        $tglCair
+                    );
+
+                $update = [
+                    'status' => 'aktif',
+                    'nominal' => $nominalFinal,
+                    'tenor_bulan' => $tenorFinal,
+                    'nominal_disetujui' => $nominalFinal,
+                    'tenor_disetujui' => $tenorFinal,
+                    'kas_saldo_ketua' => $kasSebelum,
+                    'kas_sisa_ketua' => $kasSebelum - $nominalFinal,
+                    'tanggal_pencairan' => $tglCair->toDateString(),
+                    'dicairkan_oleh' => $aktorId,
+                    'catatan_pencairan' => $catatan ? trim($catatan) : null,
+                    'nomor_dokumen' => $nomorDokumen,
+                ];
+
+                if ($fileMeta) {
+                    $update['bukti_pencairan_path'] = $fileMeta['path'];
+                    $update['bukti_pencairan_nama_asli'] = $fileMeta['nama_asli'];
+                    $update['bukti_pencairan_mime'] = $fileMeta['mime'];
+                }
+
+                $pinjamanLocked->update($update);
+
+                $this->bunga->simpanJadwal($pinjamanLocked);
+
+                $this->jurnalKas->catat(
+                    tipe: 'keluar',
+                    kategori: 'pencairan_pinjaman',
+                    kantong: 'pinjaman',
+                    jumlah: $nominalFinal,
+                    keterangan: "Pencairan pinjaman - {$pinjamanLocked->anggota->nama}",
+                    referensiId: $pinjamanLocked->id,
+                    tanggal: $tglCair->toDateString(),
+                    userId: $aktorId,
                 );
+
+                $trail = 'Diminta: '.WaPesan::rupiah($pinjamanLocked->nominal_diminta ?? $nominalFinal)
+                    .($pinjamanLocked->nominal_disetujui_bendahara ? ', Bendahara: '.WaPesan::rupiah($pinjamanLocked->nominal_disetujui_bendahara) : '')
+                    .', Final Cair: '.WaPesan::rupiah($nominalFinal);
+
+                AuditLog::catat(
+                    aksi: 'pinjaman_dicairkan',
+                    keterangan: "Pinjaman #{$pinjamanLocked->id} ({$pinjamanLocked->anggota->nama}) ditransfer dan dicairkan Bendahara. {$trail}. Kas operasional sebelum: ".WaPesan::rupiah($kasSebelum).', sisa: '.WaPesan::rupiah($kasSebelum - $nominalFinal).', saldo bank: '.WaPesan::rupiah($saldoBank),
+                    dataLama: ['status' => 'approved_ketua'],
+                    dataBaru: [
+                        'status' => 'aktif',
+                        'nominal' => $nominalFinal,
+                        'tenor_bulan' => $tenorFinal,
+                        'kas_saldo_ketua' => $kasSebelum,
+                        'kas_sisa_ketua' => $kasSebelum - $nominalFinal,
+                        'saldo_bank' => $saldoBank,
+                        'dicairkan_oleh' => $aktorId,
+                        'catatan_pencairan' => $catatan,
+                        'tanggal_pencairan' => $tglCair->toDateString(),
+                        'ada_bukti_pencairan' => (bool) $fileMeta,
+                    ],
+                    userId: $aktorId,
+                );
+            });
+        } catch (\Throwable $e) {
+            if ($fileMeta && ! empty($fileMeta['path'])) {
+                Storage::disk('local')->delete($fileMeta['path']);
             }
 
-            $update = [
-                'status' => 'aktif',
-                'nominal' => $nominalFinal,
-                'tenor_bulan' => $tenorFinal,
-                'nominal_disetujui' => $nominalFinal,
-                'tenor_disetujui' => $tenorFinal,
-                'kas_saldo_ketua' => $kasSebelum,
-                'kas_sisa_ketua' => $kasSebelum - $nominalFinal,
-                'tanggal_pencairan' => $tglCair->toDateString(),
-                'dicairkan_oleh' => $aktorId,
-                'catatan_pencairan' => $catatan ? trim($catatan) : null,
-                'nomor_dokumen' => $nomorDokumen,
-            ];
-
-            if ($fileMeta) {
-                $update['bukti_pencairan_path'] = $fileMeta['path'];
-                $update['bukti_pencairan_nama_asli'] = $fileMeta['nama_asli'];
-                $update['bukti_pencairan_mime'] = $fileMeta['mime'];
-            }
-
-            $pinjamanLocked->update($update);
-
-            $this->bunga->simpanJadwal($pinjamanLocked);
-
-            $this->jurnalKas->catat(
-                tipe: 'keluar',
-                kategori: 'pencairan_pinjaman',
-                kantong: 'pinjaman',
-                jumlah: $nominalFinal,
-                keterangan: "Pencairan pinjaman - {$pinjamanLocked->anggota->nama}",
-                referensiId: $pinjamanLocked->id,
-                tanggal: $tglCair->toDateString(),
-                userId: $aktorId,
-            );
-        });
+            throw $e;
+        }
 
         $pinjaman->refresh();
-
-        $trail = 'Diminta: '.WaPesan::rupiah($pinjaman->nominal_diminta ?? $nominalFinal)
-            .($pinjaman->nominal_disetujui_bendahara ? ', Bendahara: '.WaPesan::rupiah($pinjaman->nominal_disetujui_bendahara) : '')
-            .', Final Cair: '.WaPesan::rupiah($nominalFinal);
-
-        AuditLog::catat(
-            aksi: 'pinjaman_dicairkan',
-            keterangan: "Pinjaman #{$pinjaman->id} ({$pinjaman->anggota->nama}) ditransfer dan dicairkan Bendahara. {$trail}. Kas operasional sebelum: ".WaPesan::rupiah($kasSebelum).', sisa: '.WaPesan::rupiah($kasSebelum - $nominalFinal).', saldo bank: '.WaPesan::rupiah($saldoBank),
-            dataLama: ['status' => 'approved_ketua'],
-            dataBaru: [
-                'status' => 'aktif',
-                'nominal' => $nominalFinal,
-                'tenor_bulan' => $tenorFinal,
-                'kas_saldo_ketua' => $kasSebelum,
-                'kas_sisa_ketua' => $kasSebelum - $nominalFinal,
-                'saldo_bank' => $saldoBank,
-                'dicairkan_oleh' => $aktorId,
-                'catatan_pencairan' => $catatan,
-                'tanggal_pencairan' => $tglCair->toDateString(),
-                'ada_bukti_pencairan' => (bool) $fileMeta,
-            ],
-            userId: $aktorId,
-        );
 
         $cicilanPertama = $pinjaman->angsuran()->orderBy('cicilan_ke')->first();
         $jatuhTempoPertamaLabel = WaPesan::tanggal($cicilanPertama?->tanggal_jatuh_tempo);

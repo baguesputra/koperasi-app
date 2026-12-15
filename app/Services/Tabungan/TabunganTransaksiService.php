@@ -810,7 +810,8 @@ class TabunganTransaksiService
 
             $jurnalPembalik = null;
             if ($trx->jurnal_kas_id) {
-                $jurnalAsal = $trx->jurnalKas()->lockForUpdate()->first();
+                // Jangan lock JurnalKas sebelum KasKoperasi di batalkanBarisInternal (hindari AB-BA deadlock).
+                $jurnalAsal = $trx->jurnalKas()->first();
                 if ($jurnalAsal) {
                     $jurnalPembalik = $this->jurnalKas->batalkanBarisInternal($jurnalAsal, $alasan, $aktorId);
                 }

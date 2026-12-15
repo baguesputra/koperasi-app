@@ -20,51 +20,57 @@ class PengajuanAktivasiService
 
     public function ajukan(Anggota $anggota, bool $dataBenar, bool $setujuSyarat, ?int $aktorId = null): PengajuanAktivasi
     {
-        if ($anggota->status === 'aktif') {
-            throw new RuntimeException('Keanggotaan Anda sudah aktif.');
-        }
-
-        if ($anggota->status === 'resign') {
-            throw new RuntimeException('Akun resign tidak dapat mengajukan aktivasi mandiri. Hubungi Sekretaris koperasi.');
-        }
-
-        $berjalan = PengajuanAktivasi::where('anggota_id', $anggota->id)
-            ->where('status', 'diajukan')
-            ->exists();
-
-        if ($berjalan) {
-            throw new RuntimeException('Pengajuan aktivasi Anda masih diproses. Tunggu keputusan Ketua.');
-        }
-
         if (! $dataBenar || ! $setujuSyarat) {
             throw new RuntimeException('Konfirmasi kebenaran data dan persetujuan syarat wajib dicentang.');
         }
 
         $versi = config('syarat_aktivasi.versi');
 
-        $pengajuan = PengajuanAktivasi::create([
-            'anggota_id' => $anggota->id,
-            'status' => 'diajukan',
-            'versi_syarat' => $versi,
-            'data_benar' => true,
-            'setuju_syarat' => true,
-            'tanggal_pengajuan' => now(),
-        ]);
+        ['pengajuan' => $pengajuan, 'anggota' => $anggotaLocked] = DB::transaction(function () use ($anggota, $versi, $aktorId) {
+            $anggotaLocked = Anggota::lockForUpdate()->findOrFail($anggota->id);
 
-        AuditLog::catat(
-            'aktivasi_diajukan',
-            "Pengajuan aktivasi keanggotaan untuk {$anggota->nama} ({$anggota->no_karyawan}) diajukan. Versi syarat: {$versi}",
-            ['status' => $anggota->status],
-            ['pengajuan_id' => $pengajuan->id, 'status' => 'diajukan', 'versi_syarat' => $versi],
-            $aktorId
-        );
+            if ($anggotaLocked->status === 'aktif') {
+                throw new RuntimeException('Keanggotaan Anda sudah aktif.');
+            }
+
+            if ($anggotaLocked->status === 'resign') {
+                throw new RuntimeException('Akun resign tidak dapat mengajukan aktivasi mandiri. Hubungi Sekretaris koperasi.');
+            }
+
+            $berjalan = PengajuanAktivasi::where('anggota_id', $anggotaLocked->id)
+                ->where('status', 'diajukan')
+                ->exists();
+
+            if ($berjalan) {
+                throw new RuntimeException('Pengajuan aktivasi Anda masih diproses. Tunggu keputusan Ketua.');
+            }
+
+            $pengajuan = PengajuanAktivasi::create([
+                'anggota_id' => $anggotaLocked->id,
+                'status' => 'diajukan',
+                'versi_syarat' => $versi,
+                'data_benar' => true,
+                'setuju_syarat' => true,
+                'tanggal_pengajuan' => now(),
+            ]);
+
+            AuditLog::catat(
+                'aktivasi_diajukan',
+                "Pengajuan aktivasi keanggotaan untuk {$anggotaLocked->nama} ({$anggotaLocked->no_karyawan}) diajukan. Versi syarat: {$versi}",
+                ['status' => $anggotaLocked->status],
+                ['pengajuan_id' => $pengajuan->id, 'status' => 'diajukan', 'versi_syarat' => $versi],
+                $aktorId
+            );
+
+            return ['pengajuan' => $pengajuan, 'anggota' => $anggotaLocked];
+        });
 
         WaService::keAnggota(
-            $anggota,
+            $anggotaLocked,
             'aktivasi_diajukan',
             WaPesan::susun(
-                $anggota->nama,
-                $anggota->no_karyawan,
+                $anggotaLocked->nama,
+                $anggotaLocked->no_karyawan,
                 'Pengajuan aktivasi keanggotaan Bapak/Ibu telah kami terima pada '.WaPesan::tanggal(now()).".\n\n"
                 ."Status : *Dalam Proses Verifikasi Pengurus Koperasi*\n\n"
                 .'Pemberitahuan hasil verifikasi akan disampaikan melalui WhatsApp ini.',
@@ -79,8 +85,8 @@ class PengajuanAktivasiService
                 null,
                 "Terdapat pengajuan aktivasi keanggotaan baru dengan rincian berikut:\n\n"
                 .WaPesan::rincian([
-                    'Pemohon' => $anggota->nama,
-                    'No. Karyawan' => $anggota->no_karyawan,
+                    'Pemohon' => $anggotaLocked->nama,
+                    'No. Karyawan' => $anggotaLocked->no_karyawan,
                     'Tanggal Pengajuan' => WaPesan::tanggal(now()),
                 ])
                 ."\n\nMohon melakukan peninjauan melalui Sistem Informasi Koperasi Karyawan.",
@@ -88,7 +94,7 @@ class PengajuanAktivasiService
                 jabatan: $jabatan,
             ),
             roles: 'ketua_koperasi',
-            kecualiUserId: $anggota->user_id,
+            kecualiUserId: $anggotaLocked->user_id,
         );
 
         return $pengajuan;
@@ -102,12 +108,17 @@ class PengajuanAktivasiService
 
         DB::transaction(function () use ($pengajuan, $catatan, $aktorId) {
             $anggota = Anggota::lockForUpdate()->findOrFail($pengajuan->anggota_id);
+            $pengajuanLocked = PengajuanAktivasi::lockForUpdate()->findOrFail($pengajuan->id);
+
+            if ($pengajuanLocked->status !== 'diajukan') {
+                throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat disetujui.');
+            }
 
             if ($anggota->status === 'aktif') {
                 throw new RuntimeException("Anggota {$anggota->nama} sudah aktif.");
             }
 
-            $pengajuan->update(['status' => 'disetujui', 'catatan_ketua' => $catatan]);
+            $pengajuanLocked->update(['status' => 'disetujui', 'catatan_ketua' => $catatan]);
             $anggota->update([
                 'status' => 'aktif',
                 'tanggal_jadi_anggota' => now(),
@@ -118,17 +129,17 @@ class PengajuanAktivasiService
             }
 
             $this->catatSimpananPokok($anggota, $aktorId ?? $anggota->user_id);
+
+            AuditLog::catat(
+                'aktivasi_disetujui',
+                "Aktivasi keanggotaan {$anggota->nama} ({$anggota->no_karyawan}) disetujui Ketua. Simpanan pokok tercatat otomatis.",
+                ['status' => 'diajukan'],
+                ['status' => 'disetujui', 'catatan_ketua' => $catatan],
+                $aktorId
+            );
         });
 
-        $pengajuan->refresh();
-
-        AuditLog::catat(
-            'aktivasi_disetujui',
-            "Aktivasi keanggotaan {$pengajuan->anggota->nama} ({$pengajuan->anggota->no_karyawan}) disetujui Ketua. Simpanan pokok tercatat otomatis.",
-            ['status' => 'diajukan'],
-            ['status' => 'disetujui', 'catatan_ketua' => $catatan],
-            $aktorId
-        );
+        $pengajuan->refresh()->loadMissing('anggota');
 
         WaService::keAnggota(
             $pengajuan->anggota,
@@ -149,15 +160,25 @@ class PengajuanAktivasiService
             throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak.');
         }
 
-        $pengajuan->update(['status' => 'ditolak', 'catatan_ketua' => $catatan]);
+        DB::transaction(function () use ($pengajuan, $catatan, $aktorId) {
+            $pengajuanLocked = PengajuanAktivasi::with('anggota')->lockForUpdate()->findOrFail($pengajuan->id);
 
-        AuditLog::catat(
-            'aktivasi_ditolak',
-            "Pengajuan aktivasi keanggotaan untuk {$pengajuan->anggota->nama} ({$pengajuan->anggota->no_karyawan}) ditolak Ketua.",
-            ['status' => 'diajukan'],
-            ['status' => 'ditolak', 'catatan_ketua' => $catatan],
-            $aktorId
-        );
+            if ($pengajuanLocked->status !== 'diajukan') {
+                throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak.');
+            }
+
+            $pengajuanLocked->update(['status' => 'ditolak', 'catatan_ketua' => $catatan]);
+
+            AuditLog::catat(
+                'aktivasi_ditolak',
+                "Pengajuan aktivasi keanggotaan untuk {$pengajuanLocked->anggota->nama} ({$pengajuanLocked->anggota->no_karyawan}) ditolak Ketua.",
+                ['status' => 'diajukan'],
+                ['status' => 'ditolak', 'catatan_ketua' => $catatan],
+                $aktorId
+            );
+        });
+
+        $pengajuan->refresh()->loadMissing('anggota');
 
         WaService::keAnggota(
             $pengajuan->anggota,
@@ -179,7 +200,7 @@ class PengajuanAktivasiService
     {
         $nominalPokok = SettingSimpanan::where('jenis', 'pokok')->value('nominal') ?? 50_000;
 
-        Simpanan::firstOrCreate(
+        $simpanan = Simpanan::firstOrCreate(
             ['anggota_id' => $anggota->id, 'jenis' => 'pokok'],
             [
                 'jumlah' => $nominalPokok,
@@ -188,6 +209,10 @@ class PengajuanAktivasiService
                 'input_by' => $aktorId,
             ]
         );
+
+        if (! $simpanan->wasRecentlyCreated) {
+            return;
+        }
 
         $this->jurnalKas->catat(
             tipe: 'masuk',

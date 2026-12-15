@@ -85,7 +85,10 @@ class ResignService
             $danaSosial = (float) ($simpananAgg->sosial ?? 0);
             $totalSimpananKembali = $simpananPokok + $simpananWajib;
 
-            $pinjamanAktif = $anggotaLocked->pinjaman()->where('status', 'aktif')->get();
+            $pinjamanAktif = $anggotaLocked->pinjaman()
+                ->where('status', 'aktif')
+                ->with(['angsuran', 'pengajuanPercepatan.angsuranBaru'])
+                ->get();
             $totalTagihan = 0.0;
             foreach ($pinjamanAktif as $p) {
                 $totalTagihan += $p->agregatJadwalAktif()['sisa_bayar'];
@@ -706,10 +709,14 @@ class ResignService
      * Angsuran. Dipanggil dari KonfirmasiAngsuranService (dalam transaksi
      * yang sama) agar status berubah atomik dengan pelunasan.
      */
-    public function finalisasiJikaMenunggu(Angsuran $angsuran, int $aktorId): bool
-    {
+    public function finalisasiJikaMenunggu(
+        Angsuran $angsuran,
+        int $aktorId,
+        ?Anggota $anggotaTerkunci = null,
+        ?array &$waPending = null,
+    ): bool {
         $pinjaman = $angsuran->pinjaman;
-        $anggota = Anggota::lockForUpdate()->find($pinjaman->anggota_id);
+        $anggota = $anggotaTerkunci ?? Anggota::lockForUpdate()->find($pinjaman->anggota_id);
 
         if (! $anggota || $anggota->status !== 'resign_menunggu') {
             return false;
@@ -753,7 +760,14 @@ class ResignService
             dataBaru: ['status' => 'resign', 'tanggal_final' => now()->format('Y-m-d')]
         );
 
-        $this->kirimWaFinal($anggota->refresh(), $settlement);
+        if ($waPending !== null) {
+            $waPending[] = [
+                'anggota_id' => $anggota->id,
+                'settlement' => $settlement,
+            ];
+        } else {
+            $this->kirimWaFinal($anggota->refresh(), $settlement);
+        }
 
         return true;
     }
@@ -805,7 +819,7 @@ class ResignService
         );
     }
 
-    private function kirimWaFinal(Anggota $anggota, array $settlement): void
+    public function kirimWaFinal(Anggota $anggota, array $settlement): void
     {
         $tautan = $this->tautanRincian($anggota);
         $batasTampil = WaPesan::tanggal($this->batasTautan($anggota));

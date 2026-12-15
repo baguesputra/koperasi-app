@@ -115,8 +115,15 @@ class PenghapusanPinjamanService
             return false;
         }
 
-        if ($pengajuan->anggota?->user_id && $pengajuan->anggota->user_id === $user->id) {
-            return false;
+        if ($pengajuan->relationLoaded('anggota')) {
+            if ($pengajuan->anggota?->user_id && $pengajuan->anggota->user_id === $user->id) {
+                return false;
+            }
+        } else {
+            $userAnggotaId = $user->anggota?->id;
+            if ($userAnggotaId !== null && (int) $pengajuan->anggota_id === (int) $userAnggotaId) {
+                return false;
+            }
         }
 
         if ($user->hasRole('super_admin')) {
@@ -152,9 +159,11 @@ class PenghapusanPinjamanService
      */
     public function hitungAntreanUntukUser(User $user): int
     {
+        $myAnggotaId = $user->anggota?->id;
+
         if ($user->hasRole('super_admin')) {
             return PengajuanPenghapusanPinjaman::whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)
-                ->whereDoesntHave('anggota', fn ($qa) => $qa->where('user_id', $user->id))
+                ->when($myAnggotaId, fn ($q) => $q->where('anggota_id', '!=', $myAnggotaId))
                 ->count();
         }
 
@@ -172,7 +181,7 @@ class PenghapusanPinjamanService
         return PengajuanPenghapusanPinjaman::whereIn('status', PengajuanPenghapusanPinjaman::STATUS_BERJALAN)
             ->whereNull($kolomApproved)
             ->where(fn ($q) => $q->whereNull('pengaju_user_id')->orWhere('pengaju_user_id', '!=', $user->id))
-            ->whereDoesntHave('anggota', fn ($qa) => $qa->where('user_id', $user->id))
+            ->when($myAnggotaId, fn ($q) => $q->where('anggota_id', '!=', $myAnggotaId))
             ->count();
     }
 

@@ -29,13 +29,13 @@ class PinjamanController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $hariIni = now()->toDateString();
+        $hariIniStart = now()->startOfDay();
 
-        $scopeMenunggak = function ($q) use ($hariIni) {
-            $q->where('status', 'aktif')->where(function ($sub) use ($hariIni) {
-                $sub->whereHas('angsuran', fn ($a) => $a->where('status', 'belum_bayar')->whereDate('tanggal_jatuh_tempo', '<', $hariIni))
+        $scopeMenunggak = function ($q) use ($hariIniStart) {
+            $q->where('status', 'aktif')->where(function ($sub) use ($hariIniStart) {
+                $sub->whereHas('angsuran', fn ($a) => $a->where('status', 'belum_bayar')->where('tanggal_jatuh_tempo', '<', $hariIniStart))
                     ->orWhereHas('pengajuanPercepatan', fn ($pp) => $pp->where('status', 'aktif')
-                        ->whereHas('angsuranBaru', fn ($ab) => $ab->where('status', 'belum_bayar')->whereDate('tanggal_jatuh_tempo', '<', $hariIni)));
+                        ->whereHas('angsuranBaru', fn ($ab) => $ab->where('status', 'belum_bayar')->where('tanggal_jatuh_tempo', '<', $hariIniStart)));
             });
         };
 
@@ -225,9 +225,8 @@ class PinjamanController extends Controller
                 'angsuranBaru' => fn ($ab) => $ab->orderBy('cicilan_ke')->with('confirmedBy:id,name'),
             ]),
             'pengajuanPenghapusan' => fn ($q) => $q->latest('id')->with([
+                'anggota:id,user_id',
                 'pengaju:id,name,no_karyawan',
-                'approverBendahara:id,name,no_karyawan',
-                'approverKetua:id,name,no_karyawan',
                 'approverPengawas3:id,name,no_karyawan',
                 'approverPengawas2:id,name,no_karyawan',
                 'approverPengawas1:id,name,no_karyawan',

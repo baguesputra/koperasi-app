@@ -24,6 +24,7 @@ use App\Services\Pinjaman\PenghapusanPinjamanService;
 use App\Services\Pinjaman\PercepatanPinjamanService;
 use App\Services\Pinjaman\RingkasanPinjamanService;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class PersetujuanHubService
 {
@@ -208,17 +209,37 @@ class PersetujuanHubService
                 ->groupBy('status')
                 ->pluck('jumlah', 'status');
 
-            $trxList = PengajuanTransaksiTabungan::with('anggota.user')
-                ->whereIn('status', ['menunggu', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
+            $trxRows = DB::table('pengajuan_transaksi_tabungan')
+                ->leftJoin('anggota', 'anggota.id', '=', 'pengajuan_transaksi_tabungan.anggota_id')
+                ->whereIn('pengajuan_transaksi_tabungan.status', ['menunggu', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
+                ->select([
+                    'pengajuan_transaksi_tabungan.status',
+                    'pengajuan_transaksi_tabungan.jenis',
+                    'pengajuan_transaksi_tabungan.anggota_id',
+                    'anggota.user_id',
+                ])
                 ->get();
 
-            if ($request) {
-                $request->attributes->set('persetujuan_hub.rek_agg', $rekAgg);
-                $request->attributes->set('persetujuan_hub.trx_list', $trxList);
-            }
+            $setorUserIds = $trxRows
+                ->filter(fn ($r) => $r->status === 'menunggu' && $r->jenis === 'setor' && $r->user_id !== null)
+                ->pluck('user_id')
+                ->unique()
+                ->values()
+                ->all();
 
-            $hitungTrx = fn (array $jenis, string $status, ?callable $filter = null): int => $trxList
-                ->filter(function (PengajuanTransaksiTabungan $row) use ($jenis, $status, $filter) {
+            $bendaharaUserIds = $setorUserIds !== []
+                ? DB::table('model_has_roles')
+                    ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+                    ->where('roles.name', 'bendahara')
+                    ->where('model_has_roles.model_type', User::class)
+                    ->whereIn('model_has_roles.model_id', $setorUserIds)
+                    ->pluck('model_has_roles.model_id')
+                    ->flip()
+                    ->all()
+                : [];
+
+            $hitungTrx = fn (array $jenis, string $status, ?callable $filter = null): int => $trxRows
+                ->filter(function (object $row) use ($jenis, $status, $filter) {
                     if ($row->status !== $status || ! in_array($row->jenis, $jenis, true)) {
                         return false;
                     }
@@ -227,8 +248,8 @@ class PersetujuanHubService
                 })
                 ->count();
 
-            $bukanMilikSendiri = fn (PengajuanTransaksiTabungan $r): bool => ! $myAnggotaId || (int) $r->anggota_id !== (int) $myAnggotaId;
-            $setorMilikBendahara = fn (PengajuanTransaksiTabungan $r): bool => $r->anggota?->user?->hasRole('bendahara') ?? false;
+            $bukanMilikSendiri = fn (object $r): bool => ! $myAnggotaId || (int) $r->anggota_id !== (int) $myAnggotaId;
+            $setorMilikBendahara = fn (object $r): bool => $r->user_id !== null && isset($bendaharaUserIds[$r->user_id]);
 
             if ($needTabunganAdmin) {
                 $count = (int) ($rekAgg['diajukan'] ?? 0)
@@ -592,7 +613,8 @@ class PersetujuanHubService
 
         // 2. Pencairan Dana Resign
         if ($permissions->contains('pinjaman.cairkan') && ($notif['menunggu_pencairan_resign'] ?? 0) > 0) {
-            Anggota::where('status_pencairan_resign', 'menunggu')
+            Anggota::with('dicairkanResignOleh:id,name')
+                ->where('status_pencairan_resign', 'menunggu')
                 ->orderBy('tanggal_resign')
                 ->orderBy('id')
                 ->get()
@@ -661,7 +683,7 @@ class PersetujuanHubService
         if (! empty($trxStatuses)) {
             PengajuanTransaksiTabungan::with([
                 'anggota:id,user_id,nama,no_karyawan,cabang,foto_url',
-                'anggota.user',
+                'anggota.user.roles',
                 'rekening:id,no_rekening,saldo,tanggal_buka',
                 'adminOleh:id,name',
                 'bendaharaOleh:id,name',
@@ -1163,8 +1185,6 @@ class PersetujuanHubService
             'pinjaman',
             'anggota',
             'pengaju:id,name,no_karyawan',
-            'approverBendahara:id,name,no_karyawan',
-            'approverKetua:id,name,no_karyawan',
             'approverPengawas3:id,name,no_karyawan',
             'approverPengawas2:id,name,no_karyawan',
             'approverPengawas1:id,name,no_karyawan',

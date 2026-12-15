@@ -274,6 +274,45 @@ class Anggota extends Model
     }
 
     /**
+     * Hitung agregat pinjaman aktif di memori dari koleksi yang sudah eager-load
+     * angsuran & pengajuanPercepatan.angsuranBaru (0 SQL tambahan).
+     *
+     * @param  Collection<int, Pinjaman>  $pinjamanAktifs
+     */
+    public static function agregatDariKoleksiPinjamanAktif(Collection $pinjamanAktifs): ?array
+    {
+        if ($pinjamanAktifs->isEmpty()) {
+            return null;
+        }
+
+        $sisaTotal = 0;
+        $pokokWeightedSum = 0.0;
+
+        foreach ($pinjamanAktifs as $p) {
+            $belumNormal = $p->angsuran->where('status', 'belum_bayar');
+            $belumBaru = $p->pengajuanPercepatan
+                ->where('status', 'aktif')
+                ->flatMap->angsuranBaru
+                ->where('status', 'belum_bayar');
+
+            $sisaLama = $belumNormal->count();
+            $sisaBaru = $belumBaru->count();
+            $sisaTotal += $sisaLama + $sisaBaru;
+
+            if (($sisaLama + $sisaBaru) > 0) {
+                $pokokWeightedSum += (float) $belumNormal->sum('nominal_pokok')
+                    + (float) $belumBaru->sum('nominal_pokok');
+            }
+        }
+
+        return [
+            'pinjaman_aktif_list' => $pinjamanAktifs,
+            'sisa_total' => $sisaTotal,
+            'cicilan_pokok_weighted_avg' => $sisaTotal > 0 ? (float) ($pokokWeightedSum / $sisaTotal) : 0.0,
+        ];
+    }
+
+    /**
      * Ringkasan data yang dibutuhkan saat proses resign:
      *   - Total simpanan per jenis (pokok, wajib, dana_sosial)
      *   - Sisa pinjaman aktif (semua pinjaman berstatus 'aktif')
@@ -296,7 +335,10 @@ class Anggota extends Model
         $danaSosial = (float) ($agg->sosial ?? 0);
         $totalSimpananKembali = $simpananPokok + $simpananWajib;
 
-        $pinjamanAktif = $this->pinjaman()->where('status', 'aktif')->get();
+        $pinjamanAktif = $this->pinjaman()
+            ->where('status', 'aktif')
+            ->with(['angsuran', 'pengajuanPercepatan.angsuranBaru'])
+            ->get();
         $totalSisaPinjaman = 0.0;
         $detail = [];
         foreach ($pinjamanAktif as $p) {
@@ -463,15 +505,34 @@ class Anggota extends Model
     public static function generateNoAnggota(): string
     {
         $tahun = now()->year;
+        $prefix = "ANG-{$tahun}-";
 
-        $nomorTerakhir = self::where('no_anggota', 'like', "ANG-{$tahun}-%")
-            ->orderByDesc('no_anggota')
-            ->value('no_anggota');
+        return DB::transaction(function () use ($tahun, $prefix) {
+            PenomoranDokumen::insertOrIgnore([
+                'jenis' => 'ANG',
+                'tahun' => $tahun,
+                'terakhir' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
 
-        $urutan = $nomorTerakhir
-            ? ((int) substr($nomorTerakhir, -4)) + 1
-            : 1;
+            $counter = PenomoranDokumen::where('jenis', 'ANG')
+                ->where('tahun', $tahun)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        return sprintf('ANG-%d-%04d', $tahun, $urutan);
+            $nomorTerakhir = self::where('no_anggota', 'like', "{$prefix}%")
+                ->orderByDesc('no_anggota')
+                ->value('no_anggota');
+
+            $urutanTabel = $nomorTerakhir
+                ? (int) substr($nomorTerakhir, strlen($prefix))
+                : 0;
+
+            $berikutnya = max((int) $counter->terakhir, $urutanTabel) + 1;
+            $counter->update(['terakhir' => $berikutnya]);
+
+            return sprintf('ANG-%d-%04d', $tahun, $berikutnya);
+        });
     }
 }

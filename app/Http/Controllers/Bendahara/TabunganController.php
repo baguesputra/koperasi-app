@@ -100,39 +100,34 @@ class TabunganController extends Controller
             ] : null,
         ];
 
-        $antreanSetor = PengajuanTransaksiTabungan::with([
-            'anggota:id,nama,no_karyawan,cabang,foto_url',
-            'rekening:id,no_rekening,saldo',
-        ])
-            ->where('status', 'menunggu')
-            ->where('jenis', 'setor')
-            ->orderBy('created_at')
-            ->get()
-            ->map($mapPengajuan);
-
-        $antreanTarik = PengajuanTransaksiTabungan::with([
-            'anggota:id,nama,no_karyawan,cabang,foto_url',
-            'rekening:id,no_rekening,saldo',
-            'adminOleh:id,name',
-        ])
-            ->where('status', 'approved_admin')
-            ->whereIn('jenis', PengajuanTransaksiTabungan::JENIS_PENARIKAN)
-            ->orderBy('created_at')
-            ->get()
-            ->map($mapPengajuan);
-
-        $antreanPencairan = PengajuanTransaksiTabungan::with([
+        $antreanPengajuan = PengajuanTransaksiTabungan::with([
             'anggota:id,nama,no_karyawan,cabang,foto_url',
             'rekening:id,no_rekening,saldo',
             'adminOleh:id,name',
             'bendaharaOleh:id,name',
             'ketuaOleh:id,name',
         ])
-            ->where('status', 'approved_ketua')
-            ->whereIn('jenis', PengajuanTransaksiTabungan::JENIS_PENARIKAN)
-            ->orderBy('disetujui_ketua_pada')
-            ->orderBy('id')
-            ->get()
+            ->whereIn('status', ['menunggu', 'approved_admin', 'approved_ketua'])
+            ->get();
+
+        $antreanSetor = $antreanPengajuan
+            ->filter(fn (PengajuanTransaksiTabungan $p) => $p->status === 'menunggu' && $p->jenis === 'setor')
+            ->sortBy([['created_at', 'asc'], ['id', 'asc']])
+            ->values()
+            ->map($mapPengajuan);
+
+        $antreanTarik = $antreanPengajuan
+            ->filter(fn (PengajuanTransaksiTabungan $p) => $p->status === 'approved_admin'
+                && in_array($p->jenis, PengajuanTransaksiTabungan::JENIS_PENARIKAN, true))
+            ->sortBy([['created_at', 'asc'], ['id', 'asc']])
+            ->values()
+            ->map($mapPengajuan);
+
+        $antreanPencairan = $antreanPengajuan
+            ->filter(fn (PengajuanTransaksiTabungan $p) => $p->status === 'approved_ketua'
+                && in_array($p->jenis, PengajuanTransaksiTabungan::JENIS_PENARIKAN, true))
+            ->sortBy([['disetujui_ketua_pada', 'asc'], ['id', 'asc']])
+            ->values()
             ->map($mapPengajuan);
 
         $rekeningAktifOptions = RekeningTabungan::with('anggota:id,nama,no_karyawan,cabang')

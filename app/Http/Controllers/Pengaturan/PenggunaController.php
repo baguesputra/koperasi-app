@@ -27,7 +27,7 @@ class PenggunaController extends Controller
 
     public function index(Request $request): Response
     {
-        $query = User::query()->with('anggota');
+        $query = User::query()->with(['anggota', 'roles']);
 
         if ($request->filled('cari')) {
             $cari = $request->string('cari');

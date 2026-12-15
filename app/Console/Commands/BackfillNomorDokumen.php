@@ -17,10 +17,19 @@ class BackfillNomorDokumen extends Command
     public function handle(PenomoranDokumenService $penomoran): int
     {
         $pinjaman = 0;
-        Pinjaman::whereNull('nomor_dokumen')
-            ->whereIn('status', ['aktif', 'lunas'])
-            ->orderBy('tanggal_pencairan')
-            ->each(function (Pinjaman $p) use ($penomoran, &$pinjaman) {
+        while (true) {
+            $batch = Pinjaman::whereNull('nomor_dokumen')
+                ->whereIn('status', ['aktif', 'lunas'])
+                ->orderBy('tanggal_pencairan')
+                ->orderBy('id')
+                ->limit(500)
+                ->get();
+
+            if ($batch->isEmpty()) {
+                break;
+            }
+
+            foreach ($batch as $p) {
                 $p->update([
                     'nomor_dokumen' => $penomoran->berikutnya(
                         PenomoranDokumenService::JENIS_PINJAMAN,
@@ -28,7 +37,8 @@ class BackfillNomorDokumen extends Command
                     ),
                 ]);
                 $pinjaman++;
-            });
+            }
+        }
 
         $resign = 0;
         Anggota::where('status', 'resign')

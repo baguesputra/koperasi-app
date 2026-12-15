@@ -478,7 +478,7 @@ class SinkronisasiAnggotaService
     {
         $nominalPokok = SettingSimpanan::where('jenis', 'pokok')->value('nominal') ?? 50_000;
 
-        Simpanan::firstOrCreate(
+        $simpanan = Simpanan::firstOrCreate(
             ['anggota_id' => $anggota->id, 'jenis' => 'pokok'],
             [
                 'jumlah' => $nominalPokok,
@@ -487,6 +487,10 @@ class SinkronisasiAnggotaService
                 'input_by' => $aktorId ?? $anggota->user_id,
             ]
         );
+
+        if (! $simpanan->wasRecentlyCreated) {
+            return;
+        }
 
         $this->jurnalKas->catat(
             tipe: 'masuk',

@@ -8,6 +8,7 @@ use App\Models\PengajuanLimit;
 use App\Models\User;
 use App\Services\Wa\WaPesan;
 use App\Services\Wa\WaService;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class PengajuanLimitService
@@ -26,57 +27,68 @@ class PengajuanLimitService
     public function ajukan(Anggota $anggota, float $limitDiminta, string $keterangan): PengajuanLimit
     {
         $anggota->loadMissing('user');
-        $cek = $this->eligibilitas->cekEligibilitasTambahLimit($anggota);
-        if (! $cek['boleh']) {
-            throw new RuntimeException($cek['alasan']);
-        }
-
-        $limitSaatIni = $cek['limit_saat_ini'];
-
-        if ($limitDiminta <= $limitSaatIni) {
-            throw new RuntimeException('Limit yang diajukan harus lebih besar dari limit Anda saat ini: Rp '.number_format($limitSaatIni, 0, ',', '.'));
-        }
-
-        $plafonMaksimalKoperasi = $cek['plafon_koperasi'];
-        if ($limitDiminta > $plafonMaksimalKoperasi) {
-            throw new RuntimeException('Nominal yang diajukan melebihi batas kebijakan koperasi.');
-        }
-
         $mandiriBendahara = $anggota->user?->hasRole('bendahara') && ! $anggota->user->hasRole('ketua_koperasi');
         $statusAwal = $mandiriBendahara ? 'approved_bendahara' : 'diajukan';
 
-        $pengajuan = PengajuanLimit::create([
-            'anggota_id' => $anggota->id,
-            'limit_saat_ini' => $limitSaatIni,
-            'limit_diminta' => $limitDiminta,
-            'limit_disetujui_bendahara' => $mandiriBendahara ? $limitDiminta : null,
-            'catatan_bendahara' => $mandiriBendahara ? 'Diajukan mandiri oleh Bendahara' : null,
-            'keterangan' => $keterangan,
-            'status' => $statusAwal,
-            'tanggal_pengajuan' => now(),
-        ]);
+        $hasil = DB::transaction(function () use ($anggota, $limitDiminta, $keterangan, $mandiriBendahara, $statusAwal) {
+            $anggotaLocked = Anggota::with('user')->lockForUpdate()->findOrFail($anggota->id);
+            $cek = $this->eligibilitas->cekEligibilitasTambahLimit($anggotaLocked);
+            if (! $cek['boleh']) {
+                throw new RuntimeException($cek['alasan']);
+            }
 
-        AuditLog::catat(
-            aksi: 'limit_diajukan',
-            keterangan: "Pengajuan kenaikan limit untuk {$anggota->nama} ({$anggota->no_karyawan}) diajukan. Limit saat ini: ".WaPesan::rupiah($limitSaatIni).', diminta: '.WaPesan::rupiah($limitDiminta)
-                .($mandiriBendahara ? ' (pengajuan mandiri Bendahara: langsung ke Ketua).' : ''),
-            dataLama: null,
-            dataBaru: [
-                'pengajuan_id' => $pengajuan->id,
-                'anggota_id' => $anggota->id,
+            $limitSaatIni = $cek['limit_saat_ini'];
+
+            if ($limitDiminta <= $limitSaatIni) {
+                throw new RuntimeException('Limit yang diajukan harus lebih besar dari limit Anda saat ini: Rp '.number_format($limitSaatIni, 0, ',', '.'));
+            }
+
+            $plafonMaksimalKoperasi = $cek['plafon_koperasi'];
+            if ($limitDiminta > $plafonMaksimalKoperasi) {
+                throw new RuntimeException('Nominal yang diajukan melebihi batas kebijakan koperasi.');
+            }
+
+            $pengajuan = PengajuanLimit::create([
+                'anggota_id' => $anggotaLocked->id,
                 'limit_saat_ini' => $limitSaatIni,
                 'limit_diminta' => $limitDiminta,
+                'limit_disetujui_bendahara' => $mandiriBendahara ? $limitDiminta : null,
+                'catatan_bendahara' => $mandiriBendahara ? 'Diajukan mandiri oleh Bendahara' : null,
                 'keterangan' => $keterangan,
                 'status' => $statusAwal,
-            ]
-        );
+                'tanggal_pengajuan' => now(),
+            ]);
+
+            AuditLog::catat(
+                aksi: 'limit_diajukan',
+                keterangan: "Pengajuan kenaikan limit untuk {$anggotaLocked->nama} ({$anggotaLocked->no_karyawan}) diajukan. Limit saat ini: ".WaPesan::rupiah($limitSaatIni).', diminta: '.WaPesan::rupiah($limitDiminta)
+                    .($mandiriBendahara ? ' (pengajuan mandiri Bendahara: langsung ke Ketua).' : ''),
+                dataLama: null,
+                dataBaru: [
+                    'pengajuan_id' => $pengajuan->id,
+                    'anggota_id' => $anggotaLocked->id,
+                    'limit_saat_ini' => $limitSaatIni,
+                    'limit_diminta' => $limitDiminta,
+                    'keterangan' => $keterangan,
+                    'status' => $statusAwal,
+                ]
+            );
+
+            return ['pengajuan' => $pengajuan, 'limit_saat_ini' => $limitSaatIni, 'anggota' => $anggotaLocked];
+        });
+
+        /** @var PengajuanLimit $pengajuan */
+        $pengajuan = $hasil['pengajuan'];
+        $limitSaatIni = $hasil['limit_saat_ini'];
+        /** @var Anggota $anggotaLocked */
+        $anggotaLocked = $hasil['anggota'];
 
         WaService::keAnggota(
-            $anggota,
+            $anggotaLocked,
             'limit_diajukan',
             WaPesan::susun(
-                $anggota->nama,
-                $anggota->no_karyawan,
+                $anggotaLocked->nama,
+                $anggotaLocked->no_karyawan,
                 'Pengajuan kenaikan limit pinjaman Bapak/Ibu telah kami terima pada '.WaPesan::tanggal(now())." dengan rincian berikut:\n\n"
                 .WaPesan::rincian([
                     'Limit Saat Ini' => WaPesan::rupiah($limitSaatIni),
@@ -96,8 +108,8 @@ class PengajuanLimitService
                 null,
                 "Terdapat pengajuan kenaikan limit pinjaman yang memerlukan verifikasi dengan rincian berikut:\n\n"
                 .WaPesan::rincian([
-                    'Pemohon' => $anggota->nama,
-                    'No. Karyawan' => $anggota->no_karyawan,
+                    'Pemohon' => $anggotaLocked->nama,
+                    'No. Karyawan' => $anggotaLocked->no_karyawan,
                     'Limit Saat Ini' => WaPesan::rupiah($limitSaatIni),
                     'Limit Diajukan' => WaPesan::rupiah($limitDiminta),
                     'Keterangan' => $keterangan,
@@ -107,7 +119,7 @@ class PengajuanLimitService
                 jabatan: $jabatan,
             ),
             roles: $mandiriBendahara ? 'ketua_koperasi' : 'bendahara',
-            kecualiUserId: $anggota->user_id,
+            kecualiUserId: $anggotaLocked->user_id,
         );
 
         return $pengajuan;
@@ -125,50 +137,67 @@ class PengajuanLimitService
             throw new RuntimeException('Nominal total limit disetujui harus lebih besar dari limit saat ini (Rp '.number_format($pengajuan->limit_saat_ini, 0, ',', '.').').');
         }
 
-        $pengajuan->loadMissing('anggota.user');
-        $mandiriKetua = $pengajuan->anggota?->user?->hasRole('ketua_koperasi') ?? false;
+        $mandiriKetua = false;
+        DB::transaction(function () use ($pengajuan, $nominal, $catatan, &$mandiriKetua) {
+            $anggotaLocked = Anggota::with('user')->lockForUpdate()->findOrFail($pengajuan->anggota_id);
+            $pengajuanLocked = PengajuanLimit::lockForUpdate()->findOrFail($pengajuan->id);
 
-        if ($mandiriKetua) {
-            $limitLama = $pengajuan->anggota->limit_custom;
-            $catatanKetua = 'Disetujui tanpa self-approval Ketua (diverifikasi Bendahara)';
-            $pengajuan->update([
-                'status' => 'disetujui',
+            if ($pengajuanLocked->status !== 'diajukan') {
+                throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat diverifikasi Bendahara.');
+            }
+
+            if ($nominal <= (float) $pengajuanLocked->limit_saat_ini) {
+                throw new RuntimeException('Nominal total limit disetujui harus lebih besar dari limit saat ini (Rp '.number_format($pengajuanLocked->limit_saat_ini, 0, ',', '.').').');
+            }
+
+            $mandiriKetua = $anggotaLocked->user?->hasRole('ketua_koperasi') ?? false;
+
+            if ($mandiriKetua) {
+                $limitLama = $anggotaLocked->limit_custom;
+                $catatanKetua = 'Disetujui tanpa self-approval Ketua (diverifikasi Bendahara)';
+                $pengajuanLocked->update([
+                    'status' => 'disetujui',
+                    'limit_disetujui_bendahara' => $nominal,
+                    'limit_disetujui' => $nominal,
+                    'catatan_bendahara' => $catatan,
+                    'catatan_ketua' => $catatanKetua,
+                ]);
+
+                $anggotaLocked->update(['limit_custom' => $nominal]);
+
+                AuditLog::catat(
+                    'setujui_pengajuan_limit',
+                    "Limit khusus Ketua ({$anggotaLocked->nama}) disetujui langsung melalui verifikasi Bendahara menjadi Rp ".number_format($nominal, 0, ',', '.'),
+                    ['limit_custom' => $limitLama, 'status' => 'diajukan'],
+                    ['limit_custom' => $nominal, 'status' => 'disetujui', 'catatan_bendahara' => $catatan]
+                );
+
+                return;
+            }
+
+            $pengajuanLocked->update([
+                'status' => 'approved_bendahara',
                 'limit_disetujui_bendahara' => $nominal,
-                'limit_disetujui' => $nominal,
                 'catatan_bendahara' => $catatan,
-                'catatan_ketua' => $catatanKetua,
             ]);
 
-            $pengajuan->anggota->update(['limit_custom' => $nominal]);
-
             AuditLog::catat(
-                'setujui_pengajuan_limit',
-                "Limit khusus Ketua ({$pengajuan->anggota->nama}) disetujui langsung melalui verifikasi Bendahara menjadi Rp ".number_format($nominal, 0, ',', '.'),
-                ['limit_custom' => $limitLama, 'status' => 'diajukan'],
-                ['limit_custom' => $nominal, 'status' => 'disetujui', 'catatan_bendahara' => $catatan]
+                'limit_setujui_bendahara',
+                "Pengajuan limit #{$pengajuanLocked->id} ({$anggotaLocked->nama}) disetujui Bendahara sebesar ".WaPesan::rupiah($nominal).' dari diminta '.WaPesan::rupiah($pengajuanLocked->limit_diminta),
+                ['status' => 'diajukan'],
+                ['status' => 'approved_bendahara', 'limit_disetujui_bendahara' => $nominal, 'catatan_bendahara' => $catatan]
             );
+        });
 
+        $pengajuan->refresh()->loadMissing('anggota');
+
+        if ($mandiriKetua) {
             WaService::keAnggota(
                 $pengajuan->anggota,
                 'limit_disetujui',
                 $this->pesanDisetujui($pengajuan, $nominal)
             );
-
-            return;
         }
-
-        $pengajuan->update([
-            'status' => 'approved_bendahara',
-            'limit_disetujui_bendahara' => $nominal,
-            'catatan_bendahara' => $catatan,
-        ]);
-
-        AuditLog::catat(
-            'limit_setujui_bendahara',
-            "Pengajuan limit #{$pengajuan->id} ({$pengajuan->anggota->nama}) disetujui Bendahara sebesar ".WaPesan::rupiah($nominal).' dari diminta '.WaPesan::rupiah($pengajuan->limit_diminta),
-            ['status' => 'diajukan'],
-            ['status' => 'approved_bendahara', 'limit_disetujui_bendahara' => $nominal, 'catatan_bendahara' => $catatan]
-        );
     }
 
     public function rejectBendahara(PengajuanLimit $pengajuan, string $catatan, ?int $aktorId = null): void
@@ -179,14 +208,25 @@ class PengajuanLimitService
             throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak Bendahara.');
         }
 
-        $pengajuan->update(['status' => 'ditolak', 'catatan_bendahara' => $catatan]);
+        DB::transaction(function () use ($pengajuan, $catatan) {
+            $anggotaLocked = Anggota::lockForUpdate()->findOrFail($pengajuan->anggota_id);
+            $pengajuanLocked = PengajuanLimit::lockForUpdate()->findOrFail($pengajuan->id);
 
-        AuditLog::catat(
-            aksi: 'limit_tolak_bendahara',
-            keterangan: "Pengajuan kenaikan limit untuk {$pengajuan->anggota->nama} ({$pengajuan->anggota->no_karyawan}) ditolak Bendahara. Diminta: ".WaPesan::rupiah($pengajuan->limit_diminta),
-            dataLama: ['status' => 'diajukan'],
-            dataBaru: ['status' => 'ditolak', 'catatan_bendahara' => $catatan]
-        );
+            if ($pengajuanLocked->status !== 'diajukan') {
+                throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak Bendahara.');
+            }
+
+            $pengajuanLocked->update(['status' => 'ditolak', 'catatan_bendahara' => $catatan]);
+
+            AuditLog::catat(
+                aksi: 'limit_tolak_bendahara',
+                keterangan: "Pengajuan kenaikan limit untuk {$anggotaLocked->nama} ({$anggotaLocked->no_karyawan}) ditolak Bendahara. Diminta: ".WaPesan::rupiah($pengajuanLocked->limit_diminta),
+                dataLama: ['status' => 'diajukan'],
+                dataBaru: ['status' => 'ditolak', 'catatan_bendahara' => $catatan]
+            );
+        });
+
+        $pengajuan->refresh()->loadMissing('anggota');
 
         WaService::keAnggota(
             $pengajuan->anggota,
@@ -207,21 +247,36 @@ class PengajuanLimitService
             throw new RuntimeException('Nominal total limit disetujui harus lebih besar dari limit saat ini (Rp '.number_format($pengajuan->limit_saat_ini, 0, ',', '.').').');
         }
 
-        $limitLama = $pengajuan->anggota->limit_custom;
-        $pengajuan->update([
-            'status' => 'disetujui',
-            'limit_disetujui' => $nominal,
-            'catatan_ketua' => $catatan,
-        ]);
+        DB::transaction(function () use ($pengajuan, $nominal, $catatan) {
+            $anggotaLocked = Anggota::lockForUpdate()->findOrFail($pengajuan->anggota_id);
+            $pengajuanLocked = PengajuanLimit::lockForUpdate()->findOrFail($pengajuan->id);
 
-        $pengajuan->anggota->update(['limit_custom' => $nominal]);
+            if ($pengajuanLocked->status !== 'approved_bendahara') {
+                throw new RuntimeException('Hanya pengajuan berstatus Disetujui Bendahara yang dapat disetujui Ketua.');
+            }
 
-        AuditLog::catat(
-            'setujui_pengajuan_limit',
-            "Limit khusus {$pengajuan->anggota->nama} disetujui menjadi Rp ".number_format($nominal, 0, ',', '.').' (diminta: '.WaPesan::rupiah($pengajuan->limit_diminta).', bendahara: '.WaPesan::rupiah($pengajuan->limit_disetujui_bendahara).')',
-            ['limit_custom' => $limitLama],
-            ['limit_custom' => $nominal]
-        );
+            if ($nominal <= (float) $pengajuanLocked->limit_saat_ini) {
+                throw new RuntimeException('Nominal total limit disetujui harus lebih besar dari limit saat ini (Rp '.number_format($pengajuanLocked->limit_saat_ini, 0, ',', '.').').');
+            }
+
+            $limitLama = $anggotaLocked->limit_custom;
+            $pengajuanLocked->update([
+                'status' => 'disetujui',
+                'limit_disetujui' => $nominal,
+                'catatan_ketua' => $catatan,
+            ]);
+
+            $anggotaLocked->update(['limit_custom' => $nominal]);
+
+            AuditLog::catat(
+                'setujui_pengajuan_limit',
+                "Limit khusus {$anggotaLocked->nama} disetujui menjadi Rp ".number_format($nominal, 0, ',', '.').' (diminta: '.WaPesan::rupiah($pengajuanLocked->limit_diminta).', bendahara: '.WaPesan::rupiah($pengajuanLocked->limit_disetujui_bendahara).')',
+                ['limit_custom' => $limitLama],
+                ['limit_custom' => $nominal]
+            );
+        });
+
+        $pengajuan->refresh()->loadMissing('anggota');
 
         WaService::keAnggota(
             $pengajuan->anggota,
@@ -238,14 +293,25 @@ class PengajuanLimitService
             throw new RuntimeException('Hanya pengajuan berstatus Disetujui Bendahara yang dapat ditolak Ketua.');
         }
 
-        $pengajuan->update(['status' => 'ditolak', 'catatan_ketua' => $catatan]);
+        DB::transaction(function () use ($pengajuan, $catatan) {
+            $anggotaLocked = Anggota::lockForUpdate()->findOrFail($pengajuan->anggota_id);
+            $pengajuanLocked = PengajuanLimit::lockForUpdate()->findOrFail($pengajuan->id);
 
-        AuditLog::catat(
-            aksi: 'limit_ditolak',
-            keterangan: "Pengajuan kenaikan limit untuk {$pengajuan->anggota->nama} ({$pengajuan->anggota->no_karyawan}) ditolak Ketua. Diminta: ".WaPesan::rupiah($pengajuan->limit_diminta).', bendahara: '.WaPesan::rupiah($pengajuan->limit_disetujui_bendahara),
-            dataLama: ['status' => 'approved_bendahara'],
-            dataBaru: ['status' => 'ditolak', 'catatan_ketua' => $catatan]
-        );
+            if ($pengajuanLocked->status !== 'approved_bendahara') {
+                throw new RuntimeException('Hanya pengajuan berstatus Disetujui Bendahara yang dapat ditolak Ketua.');
+            }
+
+            $pengajuanLocked->update(['status' => 'ditolak', 'catatan_ketua' => $catatan]);
+
+            AuditLog::catat(
+                aksi: 'limit_ditolak',
+                keterangan: "Pengajuan kenaikan limit untuk {$anggotaLocked->nama} ({$anggotaLocked->no_karyawan}) ditolak Ketua. Diminta: ".WaPesan::rupiah($pengajuanLocked->limit_diminta).', bendahara: '.WaPesan::rupiah($pengajuanLocked->limit_disetujui_bendahara),
+                dataLama: ['status' => 'approved_bendahara'],
+                dataBaru: ['status' => 'ditolak', 'catatan_ketua' => $catatan]
+            );
+        });
+
+        $pengajuan->refresh()->loadMissing('anggota');
 
         WaService::keAnggota(
             $pengajuan->anggota,

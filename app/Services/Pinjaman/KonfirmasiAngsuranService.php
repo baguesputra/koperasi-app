@@ -25,7 +25,10 @@ class KonfirmasiAngsuranService
      */
     public function konfirmasiMassal(array $items, int $confirmedByUserId): int
     {
-        return DB::transaction(function () use ($items, $confirmedByUserId) {
+        $resignWaPending = [];
+        $resignService = app(ResignService::class);
+
+        $jumlah = DB::transaction(function () use ($items, $confirmedByUserId, $resignService, &$resignWaPending) {
             $normalIds = [];
             $percepatanIds = [];
             $kunciTerurut = [];
@@ -52,10 +55,36 @@ class KonfirmasiAngsuranService
                 return 0;
             }
 
+            // Lock Anggota paling awal agar urutan lock identik dengan ResignService (Anggota -> Angsuran -> Pinjaman -> KasKoperasi).
+            $anggotaIdsAwal = collect();
+            if ($normalIds !== []) {
+                $anggotaIdsAwal = $anggotaIdsAwal->merge(
+                    DB::table('angsuran')
+                        ->join('pinjaman', 'pinjaman.id', '=', 'angsuran.pinjaman_id')
+                        ->whereIn('angsuran.id', $normalIds)
+                        ->pluck('pinjaman.anggota_id')
+                );
+            }
+            if ($percepatanIds !== []) {
+                $anggotaIdsAwal = $anggotaIdsAwal->merge(
+                    DB::table('angsuran_percepatan')
+                        ->join('pengajuan_percepatan', 'pengajuan_percepatan.id', '=', 'angsuran_percepatan.pengajuan_percepatan_id')
+                        ->join('pinjaman', 'pinjaman.id', '=', 'pengajuan_percepatan.pinjaman_id')
+                        ->whereIn('angsuran_percepatan.id', $percepatanIds)
+                        ->pluck('pinjaman.anggota_id')
+                );
+            }
+            $anggotaIdsAwal = $anggotaIdsAwal->filter()->unique()->sort()->values()->all();
+
+            $anggotaLocked = $anggotaIdsAwal !== []
+                ? Anggota::whereIn('id', $anggotaIdsAwal)->orderBy('id')->lockForUpdate()->get()->keyBy('id')
+                : collect();
+
             $listNormal = $normalIds !== []
                 ? Angsuran::with('pinjaman.anggota')
                     ->whereIn('id', $normalIds)
                     ->where('status', 'belum_bayar')
+                    ->orderBy('id')
                     ->lockForUpdate()
                     ->get()
                 : collect();
@@ -64,6 +93,7 @@ class KonfirmasiAngsuranService
                 ? AngsuranPercepatan::with('pengajuan.pinjaman.anggota')
                     ->whereIn('id', $percepatanIds)
                     ->where('status', 'belum_bayar')
+                    ->orderBy('id')
                     ->lockForUpdate()
                     ->get()
                 : collect();
@@ -76,10 +106,12 @@ class KonfirmasiAngsuranService
                 ->merge($listPercepatan->map(fn (AngsuranPercepatan $a) => $a->pengajuan?->pinjaman_id))
                 ->filter()
                 ->unique()
+                ->sort()
                 ->values();
 
             $pinjamanLocked = Pinjaman::with('anggota')
                 ->whereIn('id', $pinjamanIds)
+                ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
@@ -240,7 +272,12 @@ class KonfirmasiAngsuranService
 
                     // Angsuran masuk kas bank; tanpa talangan (konsep Kas Tunggal).
                     $pinjamanTersentuh[$angsuran->pinjaman_id] = true;
-                    app(ResignService::class)->finalisasiJikaMenunggu($angsuran, $confirmedByUserId);
+                    $resignService->finalisasiJikaMenunggu(
+                        $angsuran,
+                        $confirmedByUserId,
+                        $anggotaLocked->get($angsuran->pinjaman->anggota_id),
+                        $resignWaPending,
+                    );
                     $jumlah++;
                     $totalBayar += (float) $angsuran->total_bayar;
                 } else {
@@ -281,6 +318,15 @@ class KonfirmasiAngsuranService
 
             return $jumlah;
         });
+
+        foreach ($resignWaPending as $notif) {
+            $anggotaFinal = Anggota::find($notif['anggota_id']);
+            if ($anggotaFinal) {
+                $resignService->kirimWaFinal($anggotaFinal, $notif['settlement']);
+            }
+        }
+
+        return $jumlah;
     }
 
     /**
@@ -422,6 +468,20 @@ class KonfirmasiAngsuranService
         $alasan = trim($alasan);
 
         DB::transaction(function () use ($isPercepatan, $id, $item, $alasan, $userId) {
+            // Lock Anggota lebih dulu sebelum Angsuran/Pinjaman/KasKoperasi agar bebas deadlock AB-BA.
+            $anggotaId = $isPercepatan
+                ? DB::table('angsuran_percepatan')
+                    ->join('pengajuan_percepatan', 'pengajuan_percepatan.id', '=', 'angsuran_percepatan.pengajuan_percepatan_id')
+                    ->join('pinjaman', 'pinjaman.id', '=', 'pengajuan_percepatan.pinjaman_id')
+                    ->where('angsuran_percepatan.id', $id)
+                    ->value('pinjaman.anggota_id')
+                : DB::table('angsuran')
+                    ->join('pinjaman', 'pinjaman.id', '=', 'angsuran.pinjaman_id')
+                    ->where('angsuran.id', $id)
+                    ->value('pinjaman.anggota_id');
+
+            $anggota = $anggotaId ? Anggota::lockForUpdate()->findOrFail($anggotaId) : null;
+
             if ($isPercepatan) {
                 $angsuran = AngsuranPercepatan::with('pengajuan.pinjaman.anggota')
                     ->lockForUpdate()
@@ -434,7 +494,7 @@ class KonfirmasiAngsuranService
                 $pinjaman = Pinjaman::lockForUpdate()->findOrFail($angsuran->pinjaman_id);
             }
 
-            $anggota = Anggota::lockForUpdate()->findOrFail($pinjaman->anggota_id);
+            $anggota ??= Anggota::lockForUpdate()->findOrFail($pinjaman->anggota_id);
 
             $alasanBlokir = $this->alasanTidakBisaDibatalkan($angsuran, $pinjaman, $anggota);
             if ($alasanBlokir !== null) {

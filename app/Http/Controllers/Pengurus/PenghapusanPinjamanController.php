@@ -25,8 +25,6 @@ class PenghapusanPinjamanController extends Controller
             'pinjaman',
             'anggota',
             'pengaju:id,name,no_karyawan',
-            'approverBendahara:id,name,no_karyawan',
-            'approverKetua:id,name,no_karyawan',
             'approverPengawas3:id,name,no_karyawan',
             'approverPengawas2:id,name,no_karyawan',
             'approverPengawas1:id,name,no_karyawan',

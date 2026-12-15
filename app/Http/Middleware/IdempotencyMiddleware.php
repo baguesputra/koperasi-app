@@ -48,16 +48,20 @@ class IdempotencyMiddleware
         $cachedStatusCodes = config('idempotency.cached_status_codes', [200, 201, 422]);
 
         if (in_array($statusCode, $cachedStatusCodes, true)) {
-            DB::table('idempotency_keys')->insert([
-                'key' => $key,
-                'user_id' => $userId,
-                'response' => $response->getContent(),
-                'status_code' => $statusCode,
-                'endpoint' => $request->route()?->getName() ?? 'unknown',
-                'expires_at' => now()->addHours(config('idempotency.ttl', 24)),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            DB::table('idempotency_keys')->upsert(
+                [
+                    'key' => $key,
+                    'user_id' => $userId,
+                    'response' => $response->getContent(),
+                    'status_code' => $statusCode,
+                    'endpoint' => $request->route()?->getName() ?? 'unknown',
+                    'expires_at' => now()->addHours(config('idempotency.ttl', 24)),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+                ['key', 'user_id'],
+                ['response', 'status_code', 'endpoint', 'expires_at', 'updated_at']
+            );
         }
 
         return $response;

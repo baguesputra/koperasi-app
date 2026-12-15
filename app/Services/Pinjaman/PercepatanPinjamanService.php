@@ -2,6 +2,7 @@
 
 namespace App\Services\Pinjaman;
 
+use App\Models\Angsuran;
 use App\Models\AuditLog;
 use App\Models\PengajuanPercepatan;
 use App\Models\Pinjaman;
@@ -199,21 +200,31 @@ class PercepatanPinjamanService
                 $p,
                 'Disetujui tanpa self-approval Ketua (diverifikasi Bendahara)',
                 $bulanFinal,
-                $catatan
+                $catatan,
+                'diajukan'
             );
 
             return;
         }
 
         $statusLama = $p->status;
-        $p->update(['status' => 'approved_bendahara', 'catatan_bendahara' => $catatan]);
+        DB::transaction(function () use ($p, $catatan, &$statusLama) {
+            $pLocked = PengajuanPercepatan::with('pinjaman')->lockForUpdate()->findOrFail($p->id);
+            if ($pLocked->status !== 'diajukan') {
+                throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat diverifikasi Bendahara.');
+            }
+            $statusLama = $pLocked->status;
+            $pLocked->update(['status' => 'approved_bendahara', 'catatan_bendahara' => $catatan]);
 
-        AuditLog::catat(
-            aksi: 'percepatan_setujui_bendahara',
-            keterangan: "Pengajuan percepatan #{$p->id} (pinjaman #{$p->pinjaman->id}) disetujui oleh Bendahara. Jenis: ".self::labelTipe($p->tipe),
-            dataLama: ['status' => $statusLama],
-            dataBaru: ['status' => 'approved_bendahara', 'catatan_bendahara' => $catatan]
-        );
+            AuditLog::catat(
+                aksi: 'percepatan_setujui_bendahara',
+                keterangan: "Pengajuan percepatan #{$pLocked->id} (pinjaman #{$pLocked->pinjaman->id}) disetujui oleh Bendahara. Jenis: ".self::labelTipe($pLocked->tipe),
+                dataLama: ['status' => $statusLama],
+                dataBaru: ['status' => 'approved_bendahara', 'catatan_bendahara' => $catatan]
+            );
+        });
+
+        $p->refresh();
     }
 
     public function rejectBendahara(PengajuanPercepatan $p, string $catatan, ?int $aktorId = null): void
@@ -224,15 +235,23 @@ class PercepatanPinjamanService
             throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak Bendahara.');
         }
 
-        $statusLama = $p->status;
-        $p->update(['status' => 'ditolak', 'catatan_bendahara' => $catatan]);
+        DB::transaction(function () use ($p, $catatan) {
+            $pLocked = PengajuanPercepatan::with('pinjaman.anggota')->lockForUpdate()->findOrFail($p->id);
+            if ($pLocked->status !== 'diajukan') {
+                throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak Bendahara.');
+            }
+            $statusLama = $pLocked->status;
+            $pLocked->update(['status' => 'ditolak', 'catatan_bendahara' => $catatan]);
 
-        AuditLog::catat(
-            aksi: 'percepatan_tolak_bendahara',
-            keterangan: "Pengajuan percepatan #{$p->id} (pinjaman #{$p->pinjaman->id}) ditolak oleh Bendahara. Jenis: ".self::labelTipe($p->tipe),
-            dataLama: ['status' => $statusLama],
-            dataBaru: ['status' => 'ditolak', 'catatan_bendahara' => $catatan]
-        );
+            AuditLog::catat(
+                aksi: 'percepatan_tolak_bendahara',
+                keterangan: "Pengajuan percepatan #{$pLocked->id} (pinjaman #{$pLocked->pinjaman->id}) ditolak oleh Bendahara. Jenis: ".self::labelTipe($pLocked->tipe),
+                dataLama: ['status' => $statusLama],
+                dataBaru: ['status' => 'ditolak', 'catatan_bendahara' => $catatan]
+            );
+        });
+
+        $p->refresh()->loadMissing('pinjaman.anggota');
 
         WaService::keAnggota(
             $p->pinjaman->anggota,
@@ -249,15 +268,23 @@ class PercepatanPinjamanService
             throw new RuntimeException('Hanya pengajuan berstatus Disetujui Bendahara yang dapat ditolak Ketua.');
         }
 
-        $statusLama = $p->status;
-        $p->update(['status' => 'ditolak', 'catatan_ketua' => $catatan]);
+        DB::transaction(function () use ($p, $catatan) {
+            $pLocked = PengajuanPercepatan::with('pinjaman.anggota')->lockForUpdate()->findOrFail($p->id);
+            if ($pLocked->status !== 'approved_bendahara') {
+                throw new RuntimeException('Hanya pengajuan berstatus Disetujui Bendahara yang dapat ditolak Ketua.');
+            }
+            $statusLama = $pLocked->status;
+            $pLocked->update(['status' => 'ditolak', 'catatan_ketua' => $catatan]);
 
-        AuditLog::catat(
-            aksi: 'percepatan_tolak_ketua',
-            keterangan: "Pengajuan percepatan #{$p->id} (pinjaman #{$p->pinjaman->id}) ditolak oleh Ketua. Jenis: ".self::labelTipe($p->tipe),
-            dataLama: ['status' => $statusLama],
-            dataBaru: ['status' => 'ditolak', 'catatan_ketua' => $catatan]
-        );
+            AuditLog::catat(
+                aksi: 'percepatan_tolak_ketua',
+                keterangan: "Pengajuan percepatan #{$pLocked->id} (pinjaman #{$pLocked->pinjaman->id}) ditolak oleh Ketua. Jenis: ".self::labelTipe($pLocked->tipe),
+                dataLama: ['status' => $statusLama],
+                dataBaru: ['status' => 'ditolak', 'catatan_ketua' => $catatan]
+            );
+        });
+
+        $p->refresh()->loadMissing('pinjaman.anggota');
 
         WaService::keAnggota(
             $p->pinjaman->anggota,
@@ -274,7 +301,7 @@ class PercepatanPinjamanService
             throw new RuntimeException('Hanya pengajuan berstatus Disetujui Bendahara yang dapat disetujui Ketua.');
         }
 
-        $this->terapkanJadwalFinal($pengajuan, $catatan, $bulanBerlaku);
+        $this->terapkanJadwalFinal($pengajuan, $catatan, $bulanBerlaku, null, 'approved_bendahara');
     }
 
     private function terapkanJadwalFinal(
@@ -282,10 +309,19 @@ class PercepatanPinjamanService
         string $catatanKetua,
         string $bulanBerlaku,
         ?string $catatanBendaharaOverride = null,
+        string $expectedStatus = 'approved_bendahara',
     ): void {
-        $statusLama = $pengajuan->status;
-        DB::transaction(function () use ($pengajuan, $catatanKetua, $bulanBerlaku, $catatanBendaharaOverride) {
-            $pinjaman = $pengajuan->pinjaman;
+        DB::transaction(function () use ($pengajuan, $catatanKetua, $bulanBerlaku, $catatanBendaharaOverride, $expectedStatus) {
+            $pengajuanLocked = PengajuanPercepatan::lockForUpdate()->findOrFail($pengajuan->id);
+            if ($pengajuanLocked->status !== $expectedStatus) {
+                throw new RuntimeException('Status pengajuan perubahan tenor sudah berubah. Muat ulang halaman.');
+            }
+            $statusLama = $pengajuanLocked->status;
+
+            $pinjaman = Pinjaman::lockForUpdate()->findOrFail($pengajuanLocked->pinjaman_id);
+            if ($pinjaman->status !== 'aktif') {
+                throw new RuntimeException('Hanya pinjaman aktif yang dapat menerapkan perubahan jadwal.');
+            }
 
             $semuaBelumBayar = $pinjaman->angsuran()
                 ->where('status', 'belum_bayar')
@@ -294,7 +330,7 @@ class PercepatanPinjamanService
                 ->get();
 
             // Lunas Total SELALU ganti semua sisa cicilan (tidak ada pengecualian bulan berjalan)
-            if ($pengajuan->tipe === 'lunas_total') {
+            if ($pengajuanLocked->tipe === 'lunas_total') {
                 $angsuranDigantikan = $semuaBelumBayar;
             } elseif ($bulanBerlaku === 'bulan_depan') {
                 $akhirBulanIni = now()->endOfMonth()->toDateString();
@@ -310,8 +346,9 @@ class PercepatanPinjamanService
 
             $sisaPokok = (float) $angsuranDigantikan->sum('nominal_pokok');
 
-            foreach ($angsuranDigantikan as $angsuran) {
-                $angsuran->update(['status' => 'digantikan', 'pengajuan_percepatan_id' => $pengajuan->id]);
+            if ($angsuranDigantikan->isNotEmpty()) {
+                Angsuran::whereIn('id', $angsuranDigantikan->pluck('id'))
+                    ->update(['status' => 'digantikan', 'pengajuan_percepatan_id' => $pengajuanLocked->id]);
             }
 
             $payload = [
@@ -323,18 +360,18 @@ class PercepatanPinjamanService
             if ($catatanBendaharaOverride !== null) {
                 $payload['catatan_bendahara'] = $catatanBendaharaOverride;
             }
-            $pengajuan->update($payload);
+            $pengajuanLocked->update($payload);
 
             $tanggalMulai = $bulanBerlaku === 'bulan_ini' ? now() : now()->addMonthNoOverflow();
             $persentase = (float) $pinjaman->persentase_bunga / 100;
 
-            if ($pengajuan->tipe === 'lunas_total') {
+            if ($pengajuanLocked->tipe === 'lunas_total') {
                 $bunga = round($sisaPokok * $persentase, 2);
                 $totalBayar = $sisaPokok + $bunga;
 
-                $pengajuan->update(['nominal_final' => $totalBayar]);
+                $pengajuanLocked->update(['nominal_final' => $totalBayar]);
 
-                $pengajuan->angsuranBaru()->create([
+                $pengajuanLocked->angsuranBaru()->create([
                     'cicilan_ke' => 1,
                     'nominal_pokok' => $sisaPokok,
                     'nominal_bunga' => $bunga,
@@ -343,7 +380,7 @@ class PercepatanPinjamanService
                     'tanggal_jatuh_tempo' => $tanggalMulai->copy()->endOfMonth(),
                 ]);
             } else {
-                $tenorBaru = $pengajuan->tenor_baru;
+                $tenorBaru = $pengajuanLocked->tenor_baru;
                 $pokokPerBulan = round($sisaPokok / $tenorBaru, 2);
                 $sisa = $sisaPokok;
 
@@ -353,7 +390,7 @@ class PercepatanPinjamanService
                     // Cicilan terakhir menyerap sisa pembulatan supaya Σpokok == sisa pokok persis
                     $pokok = ($i === $tenorBaru) ? $sisa : $pokokPerBulan;
 
-                    $pengajuan->angsuranBaru()->create([
+                    $pengajuanLocked->angsuranBaru()->create([
                         'cicilan_ke' => $i,
                         'nominal_pokok' => $pokok,
                         'nominal_bunga' => $bunga,
@@ -367,20 +404,22 @@ class PercepatanPinjamanService
             }
 
             $pinjaman->update(['sudah_pakai_percepatan' => true]);
+
+            AuditLog::catat(
+                aksi: 'percepatan_setujui_ketua',
+                keterangan: "Pengajuan percepatan #{$pengajuanLocked->id} (pinjaman #{$pinjaman->id}) disetujui. Jenis: ".self::labelTipe($pengajuanLocked->tipe).", berlaku: {$bulanBerlaku}",
+                dataLama: ['status' => $statusLama],
+                dataBaru: [
+                    'status' => 'aktif',
+                    'catatan_ketua' => $catatanKetua,
+                    'bulan_berlaku' => $bulanBerlaku,
+                    'sisa_pokok_saat_approval' => $pengajuanLocked->sisa_pokok_saat_approval,
+                    'nominal_final' => $pengajuanLocked->nominal_final,
+                ]
+            );
         });
 
-        AuditLog::catat(
-            aksi: 'percepatan_setujui_ketua',
-            keterangan: "Pengajuan percepatan #{$pengajuan->id} (pinjaman #{$pengajuan->pinjaman->id}) disetujui. Jenis: ".self::labelTipe($pengajuan->tipe).", berlaku: {$bulanBerlaku}",
-            dataLama: ['status' => $statusLama],
-            dataBaru: [
-                'status' => 'aktif',
-                'catatan_ketua' => $catatanKetua,
-                'bulan_berlaku' => $bulanBerlaku,
-                'sisa_pokok_saat_approval' => $pengajuan->fresh()->sisa_pokok_saat_approval,
-                'nominal_final' => $pengajuan->fresh()->nominal_final,
-            ]
-        );
+        $pengajuan->refresh()->loadMissing('pinjaman.anggota');
 
         $mulaiBerlaku = $bulanBerlaku === 'bulan_ini'
             ? WaPesan::bulanTahun(now())

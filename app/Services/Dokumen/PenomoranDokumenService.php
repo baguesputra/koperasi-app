@@ -29,11 +29,18 @@ class PenomoranDokumenService
     public function berikutnya(string $jenis, Carbon $tanggal): string
     {
         return DB::transaction(function () use ($jenis, $tanggal) {
-            $counter = PenomoranDokumen::lockForUpdate()
-                ->firstOrCreate(
-                    ['jenis' => $jenis, 'tahun' => $tanggal->year],
-                    ['terakhir' => 0]
-                );
+            PenomoranDokumen::insertOrIgnore([
+                'jenis' => $jenis,
+                'tahun' => $tanggal->year,
+                'terakhir' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $counter = PenomoranDokumen::where('jenis', $jenis)
+                ->where('tahun', $tanggal->year)
+                ->lockForUpdate()
+                ->firstOrFail();
 
             $counter->increment('terakhir');
 
@@ -50,11 +57,18 @@ class PenomoranDokumenService
     public function rekeningTabunganBerikutnya(Carbon $tanggal): string
     {
         return DB::transaction(function () use ($tanggal) {
-            $counter = PenomoranDokumen::lockForUpdate()
-                ->firstOrCreate(
-                    ['jenis' => self::JENIS_REKENING_TABUNGAN, 'tahun' => $tanggal->year],
-                    ['terakhir' => 0]
-                );
+            PenomoranDokumen::insertOrIgnore([
+                'jenis' => self::JENIS_REKENING_TABUNGAN,
+                'tahun' => $tanggal->year,
+                'terakhir' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $counter = PenomoranDokumen::where('jenis', self::JENIS_REKENING_TABUNGAN)
+                ->where('tahun', $tanggal->year)
+                ->lockForUpdate()
+                ->firstOrFail();
 
             $counter->increment('terakhir');
 

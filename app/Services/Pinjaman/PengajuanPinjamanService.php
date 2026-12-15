@@ -33,67 +33,68 @@ class PengajuanPinjamanService
 
         $anggota = $pengaju->anggota;
 
-        $adaPengajuanLimit = PengajuanLimit::where('anggota_id', $anggota->id)
-            ->whereIn('status', ['diajukan', 'approved_bendahara'])
-            ->exists();
-
-        if ($adaPengajuanLimit) {
-            throw new RuntimeException('Pengajuan kenaikan limit sedang diproses.');
-        }
-
-        $adaPinjamanBerjalan = Pinjaman::where('anggota_id', $anggota->id)
-            ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
-            ->exists();
-
-        if ($adaPinjamanBerjalan) {
-            throw new RuntimeException('Pengajuan pinjaman sedang diproses.');
-        }
-
-        $cekEligibilitas = $this->eligibilitas->cek($anggota);
-
-        if (! $cekEligibilitas['boleh']) {
-            throw new RuntimeException($cekEligibilitas['alasan']);
-        }
-
-        $limitTersedia = (float) $cekEligibilitas['limit_tersedia'];
-        if ($nominal > $limitTersedia) {
-            throw new RuntimeException(
-                'Nominal pinjaman melebihi limit tersedia Anda: Rp '.number_format($limitTersedia, 0, ',', '.')
-            );
-        }
-
-        $plafonMaksimal = $this->eligibilitas->plafonTertinggiKoperasi();
-        if ($nominal > $plafonMaksimal) {
-            throw new RuntimeException('Nominal pinjaman melebihi batas kebijakan koperasi.');
-        }
-
-        $tenorMaksimal = $this->eligibilitas->tenorMaksimal($nominal);
-        if (! $tenorMaksimal) {
-            throw new RuntimeException('Nominal pinjaman tidak sesuai dengan ketentuan yang berlaku.');
-        }
-        if ($tenorBulan > $tenorMaksimal) {
-            throw new RuntimeException("Tenor maksimal untuk nominal ini adalah {$tenorMaksimal} bulan.");
-        }
-
         // Tentukan status awal berdasar peran pengaju (pengajuan mandiri pengurus).
         [$statusAwal, $cairOlehBendahara, $catatanBendahara, $catatanAdmin] = $this->statusAwalPengajuanMandiri($pengaju);
 
-        // Tandai privilege reloan dipakai setiap ada angsuran berjalan (1x per siklus).
-        // Flag ini dipakai aturan eligibilitas saat kuncian terbuka (sisa <= 1).
-        // Jika sudah ada pinjaman aktif lain, update flag-nya juga.
-        $pakaiPrivilegeReloan = $cekEligibilitas['sisa_angsuran'] > 0;
+        $pinjaman = DB::transaction(function () use ($pengaju, $anggota, $nominal, $tenorBulan, $keperluan, $rekening, $statusAwal, $cairOlehBendahara, $catatanBendahara, $catatanAdmin, $audit) {
+            $anggotaLocked = Anggota::lockForUpdate()->findOrFail($anggota->id);
 
-        $pinjaman = DB::transaction(function () use ($pengaju, $anggota, $nominal, $tenorBulan, $keperluan, $rekening, $statusAwal, $cairOlehBendahara, $catatanBendahara, $catatanAdmin, $pakaiPrivilegeReloan, $audit) {
+            $adaPengajuanLimit = PengajuanLimit::where('anggota_id', $anggotaLocked->id)
+                ->whereIn('status', ['diajukan', 'approved_bendahara'])
+                ->exists();
+
+            if ($adaPengajuanLimit) {
+                throw new RuntimeException('Pengajuan kenaikan limit sedang diproses.');
+            }
+
+            $adaPinjamanBerjalan = Pinjaman::where('anggota_id', $anggotaLocked->id)
+                ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
+                ->exists();
+
+            if ($adaPinjamanBerjalan) {
+                throw new RuntimeException('Pengajuan pinjaman sedang diproses.');
+            }
+
+            $cekEligibilitas = $this->eligibilitas->cek($anggotaLocked);
+
+            if (! $cekEligibilitas['boleh']) {
+                throw new RuntimeException($cekEligibilitas['alasan']);
+            }
+
+            $limitTersedia = (float) $cekEligibilitas['limit_tersedia'];
+            if ($nominal > $limitTersedia) {
+                throw new RuntimeException(
+                    'Nominal pinjaman melebihi limit tersedia Anda: Rp '.number_format($limitTersedia, 0, ',', '.')
+                );
+            }
+
+            $plafonMaksimal = $this->eligibilitas->plafonTertinggiKoperasi();
+            if ($nominal > $plafonMaksimal) {
+                throw new RuntimeException('Nominal pinjaman melebihi batas kebijakan koperasi.');
+            }
+
+            $tenorMaksimal = $this->eligibilitas->tenorMaksimal($nominal);
+            if (! $tenorMaksimal) {
+                throw new RuntimeException('Nominal pinjaman tidak sesuai dengan ketentuan yang berlaku.');
+            }
+            if ($tenorBulan > $tenorMaksimal) {
+                throw new RuntimeException("Tenor maksimal untuk nominal ini adalah {$tenorMaksimal} bulan.");
+            }
+
+            // Tandai privilege reloan dipakai setiap ada angsuran berjalan (1x per siklus).
+            // Flag ini dipakai aturan eligibilitas saat kuncian terbuka (sisa <= 1).
+            // Jika sudah ada pinjaman aktif lain, update flag-nya juga.
+            $pakaiPrivilegeReloan = $cekEligibilitas['sisa_angsuran'] > 0;
             if ($pakaiPrivilegeReloan) {
-                Pinjaman::where('anggota_id', $anggota->id)
+                Pinjaman::where('anggota_id', $anggotaLocked->id)
                     ->where('status', 'aktif')
                     ->update(['sudah_pakai_privilege_reloan' => true]);
             }
 
-            $dataRekening = $this->siapkanRekening($anggota, $rekening);
+            $dataRekening = $this->siapkanRekening($anggotaLocked, $rekening);
 
             $baru = Pinjaman::create([
-                'anggota_id' => $anggota->id,
+                'anggota_id' => $anggotaLocked->id,
                 'pengaju_user_id' => $pengaju->id,
                 'nominal' => $nominal,
                 'tenor_bulan' => $tenorBulan,
@@ -113,16 +114,16 @@ class PengajuanPinjamanService
                 'disetujui_pada' => now(),
                 'versi_syarat' => config('syarat_pinjaman.versi'),
                 'ip_address_setuju' => $audit['ip'] ?? null,
-                'user_agent_setuju' => isset($audit['user_agent']) ? substr($audit['user_agent'], 0, 255) : null,
+                'user_agent_setuju' => isset($audit['user_agent']) ? mb_substr($audit['user_agent'], 0, 255) : null,
             ]);
 
             AuditLog::catat(
                 aksi: 'pinjaman_diajukan',
-                keterangan: "Pengajuan pinjaman baru #{$baru->id} untuk {$anggota->nama} ({$anggota->no_karyawan}) diajukan. Nominal: ".WaPesan::rupiah($nominal).", Tenor: {$tenorBulan} bulan, Keperluan: {$keperluan}",
+                keterangan: "Pengajuan pinjaman baru #{$baru->id} untuk {$anggotaLocked->nama} ({$anggotaLocked->no_karyawan}) diajukan. Nominal: ".WaPesan::rupiah($nominal).", Tenor: {$tenorBulan} bulan, Keperluan: {$keperluan}",
                 dataLama: null,
                 dataBaru: [
                     'pinjaman_id' => $baru->id,
-                    'anggota_id' => $anggota->id,
+                    'anggota_id' => $anggotaLocked->id,
                     'nominal' => $nominal,
                     'tenor_bulan' => $tenorBulan,
                     'keperluan' => $keperluan,
@@ -136,6 +137,8 @@ class PengajuanPinjamanService
 
             return $baru;
         });
+
+        $anggota->refresh();
 
         $rincian = WaPesan::rincian([
             'Nomor Referensi' => "#{$pinjaman->id}",
@@ -303,7 +306,7 @@ class PengajuanPinjamanService
                 'jumlah_edit' => $jumlahEditBaru,
                 'versi_syarat' => config('syarat_pinjaman.versi'),
                 'ip_address_setuju' => $audit['ip'] ?? $locked->ip_address_setuju,
-                'user_agent_setuju' => isset($audit['user_agent']) ? substr($audit['user_agent'], 0, 255) : $locked->user_agent_setuju,
+                'user_agent_setuju' => isset($audit['user_agent']) ? mb_substr($audit['user_agent'], 0, 255) : $locked->user_agent_setuju,
             ]);
 
             AuditLog::catat(
