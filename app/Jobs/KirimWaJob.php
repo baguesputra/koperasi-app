@@ -85,7 +85,7 @@ class KirimWaJob implements ShouldQueue
             'event' => $this->event,
             'pesan' => $this->pesan,
             'status' => 'gagal',
-            'error' => substr($error, 0, 255),
+            'error' => mb_substr($error, 0, 1000),
         ]);
     }
 

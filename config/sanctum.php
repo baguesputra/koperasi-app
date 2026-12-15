@@ -50,7 +50,7 @@ return [
     |
     */
 
-    'expiration' => (int) env('SANCTUM_EXPIRATION', 43200),
+    'expiration' => (($exp = env('SANCTUM_EXPIRATION')) === null || $exp === '') ? 43200 : max(1, (int) $exp),
 
     /*
     |--------------------------------------------------------------------------

@@ -72,7 +72,7 @@ class AuditLog extends Model
             if (app()->bound('request')) {
                 $req = request();
                 $ip = $req?->ip();
-                $ua = $req?->userAgent() ? substr($req->userAgent(), 0, 500) : null;
+                $ua = $req?->userAgent() ? mb_substr($req->userAgent(), 0, 500) : null;
             }
         } catch (\Throwable) {
             // Diluar HTTP context (misal CLI/Queue)

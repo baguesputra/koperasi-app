@@ -20,6 +20,10 @@ class PacuSinkronGate
      */
     public function terminate(Request $request, Response $response): void
     {
+        if (! config('services.gate.web_runner_enabled', true)) {
+            return;
+        }
+
         if (app()->runningInConsole() || app()->runningUnitTests()) {
             return;
         }
@@ -33,10 +37,9 @@ class PacuSinkronGate
         }
 
         try {
-            if (Cache::get('gate_tick_at', 0) > now()->subMinute()->timestamp) {
+            if (! Cache::add('gate_tick_at', now()->timestamp, 60)) {
                 return;
             }
-            Cache::put('gate_tick_at', now()->timestamp, 120);
 
             Artisan::call('schedule:run');
             Artisan::call('queue:work', ['--once' => true, '--sleep' => 0, '--tries' => 1]);
