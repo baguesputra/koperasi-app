@@ -203,7 +203,7 @@ class MobileParityApiTest extends TestCase
             ])
             ->assertForbidden();
 
-        // Ketua Koperasi mengajukan -> langsung masuk antrean Pengawas 3 (status: diajukan).
+        // Ketua Koperasi mengajukan -> langsung masuk antrean paralel Pengawas 1, 2, dan 3 (status: diajukan).
         $resStore = $this->headerToken($tokKet)
             ->postJson('/api/v1/pengurus/penghapusan-pinjaman', [
                 'pinjaman_id' => $pinjaman->id,
@@ -213,14 +213,30 @@ class MobileParityApiTest extends TestCase
         $id = $resStore->json('data.id');
         $this->assertSame('diajukan', $resStore->json('data.status'));
 
-        // Pengawas 2 tidak bisa mendahului Pengawas 3
-        $this->headerToken($tokP2)->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Terlalu cepat'])->assertForbidden();
+        // Mode paralel 3-dari-3: Pengawas 2 dapat menyetujui lebih dulu tanpa menunggu Pengawas 3, status belum final.
+        $this->headerToken($tokP2)
+            ->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Setuju P2'])
+            ->assertOk();
+        $this->assertNotEquals('disetujui', $pinjaman->fresh()->pengajuanPenghapusanAktif?->status ?? '');
+        $this->assertSame('aktif', $pinjaman->fresh()->status);
 
-        $this->headerToken($tokP3)->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Setuju P3'])->assertOk();
-        // Anti-double approve oleh Pengawas 3
-        $this->headerToken($tokP3)->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Coba ulang'])->assertForbidden();
+        // Anti-double approve oleh Pengawas 2.
+        $this->headerToken($tokP2)
+            ->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Coba ulang P2'])
+            ->assertForbidden();
 
-        $this->headerToken($tokP2)->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Setuju P2'])->assertOk();
+        // Pengawas 3 menyetujui (urutan bebas), pinjaman tetap aktif hingga Pengawas 1 ikut menyetujui.
+        $this->headerToken($tokP3)
+            ->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Setuju P3'])
+            ->assertOk();
+        $this->assertSame('aktif', $pinjaman->fresh()->status);
+
+        // Anti-double approve oleh Pengawas 3.
+        $this->headerToken($tokP3)
+            ->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Coba ulang P3'])
+            ->assertForbidden();
+
+        // Pengawas 1 menjadi persetujuan ke-3 -> finalisasi disetujui & pinjaman dihapusbukukan.
         $this->headerToken($tokP1)
             ->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Final hapus buku'])
             ->assertOk()

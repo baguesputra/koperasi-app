@@ -89,6 +89,9 @@ class PercepatanTest extends TestCase
         $service = app(PercepatanPinjamanService::class);
         $pengajuan = $service->ajukan($pinjaman, 'perpanjang', 6, 'Berat bulan ini, mohon perpanjang.');
 
+        $this->masuk('BEN-000001');
+        $service->approveBendahara($pengajuan, 'Diteruskan ke Ketua.');
+
         $this->masuk('KET-000001');
         $this->post(route('ketua.percepatan.approve', $pengajuan), [
             'catatan' => 'Disetujui dengan pertimbangan tertentu.',
@@ -111,6 +114,9 @@ class PercepatanTest extends TestCase
         $service = app(PercepatanPinjamanService::class);
         $pengajuan = $service->ajukan($pinjaman, 'lunas_total', null, 'Ada dana tambahan, mau lunas total.');
 
+        $this->masuk('BEN-000001');
+        $service->approveBendahara($pengajuan, 'Diteruskan ke Ketua.');
+
         $this->masuk('KET-000001');
         $this->post(route('ketua.percepatan.approve', $pengajuan), [
             'catatan' => 'Silakan lunas.',
@@ -127,6 +133,9 @@ class PercepatanTest extends TestCase
         $pinjaman = $this->buatPinjamanAktif(4);
         $service = app(PercepatanPinjamanService::class);
         $pengajuan = $service->ajukan($pinjaman, 'perpanjang', 6, 'Mohon perpanjang.');
+
+        $this->masuk('BEN-000001');
+        $service->approveBendahara($pengajuan, 'Diteruskan ke Ketua.');
 
         $this->masuk('KET-000001');
         $this->post(route('ketua.percepatan.reject', $pengajuan), ['catatan' => 'Belum bisa disetujui.'])->assertStatus(302);

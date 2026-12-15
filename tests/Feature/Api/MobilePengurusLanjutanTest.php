@@ -238,9 +238,11 @@ class MobilePengurusLanjutanTest extends TestCase
         $this->assertGreaterThanOrEqual(1, count($resAktifSemua->json('baris')));
         $barisMilik = collect($resAktifSemua->json('baris'))->firstWhere(1, $anggota->nama);
         $this->assertNotNull($barisMilik);
-        $this->assertSame('Aktif', $barisMilik[5]);
+        $this->assertSame('Aktif', $barisMilik[4]);
+        $this->assertEquals(2_000_000.0, (float) $barisMilik[5]);
+        $this->assertSame('4 bln', $barisMilik[6]);
         $this->assertSame('4x', $barisMilik[7]);
-        $this->assertSame('Cicilan ke-1', $barisMilik[8]);
+        $this->assertSame('Cicilan ke-1 (Terlambat)', $barisMilik[8]);
 
         $resSetoran = $this->headerToken($token)->getJson('/api/v1/laporan/setoran-bulanan?tahun='.now()->format('Y'))->assertOk();
         $this->assertSame('Rekap Setoran Bulanan', $resSetoran->json('judul'));
