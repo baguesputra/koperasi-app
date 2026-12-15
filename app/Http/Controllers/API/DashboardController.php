@@ -64,11 +64,41 @@ class DashboardController extends Controller
             ')
             ->first();
 
-        $cek = $this->eligibilitas->cek($anggota);
-        $cekLimit = $this->eligibilitas->cekEligibilitasTambahLimit($anggota);
-        $limitMaksimal = $this->eligibilitas->limitMaksimal($anggota);
+        $pinjamanAktif = $anggota->pinjaman()
+            ->where('status', 'aktif')
+            ->with(['angsuran', 'pengajuanPercepatan.angsuranBaru'])
+            ->get();
 
-        $pinjamanAktif = $anggota->pinjamanAktifList();
+        $relasiPinjamanResource = [
+            'anggota',
+            'pengaju.roles',
+            'dicairkanOleh:id,name',
+            'dibatalkanOleh:id,name',
+            'angsuran',
+            'pengajuanPercepatan.angsuranBaru',
+        ];
+
+        $pengajuanBerjalan = $anggota->pinjaman()->with($relasiPinjamanResource)
+            ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
+            ->latest('tanggal_pengajuan')
+            ->first();
+
+        $pengajuanLimitBerjalan = $anggota->pengajuanLimit()->with('anggota')
+            ->whereIn('status', ['diajukan', 'approved_bendahara'])
+            ->latest('tanggal_pengajuan')
+            ->first();
+
+        $aggAktif = Anggota::agregatDariKoleksiPinjamanAktif($pinjamanAktif);
+        $cek = $this->eligibilitas->cek($anggota, $aggAktif, pakaiPreloadedAgg: true);
+        $cekLimit = $this->eligibilitas->cekEligibilitasTambahLimit(
+            $anggota,
+            $aggAktif,
+            pakaiPreloadedAgg: true,
+            adaPinjamanDiproses: $pengajuanBerjalan !== null,
+            adaLimitDiproses: $pengajuanLimitBerjalan !== null,
+        );
+        $limitMaksimal = $this->eligibilitas->limitMaksimal($anggota);
+        $request->attributes->set("pinjaman_resource.limit_tersedia.{$anggota->id}", (float) $cek['limit_tersedia']);
 
         $resignMenunggu = null;
         if ($anggota->status === 'resign_menunggu') {
@@ -82,16 +112,6 @@ class DashboardController extends Controller
             ];
         }
 
-        $pengajuanBerjalan = $anggota->pinjaman()->with(['anggota', 'pengaju', 'dicairkanOleh:id,name'])
-            ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
-            ->latest('tanggal_pengajuan')
-            ->first();
-
-        $pengajuanLimitBerjalan = $anggota->pengajuanLimit()->with('anggota')
-            ->whereIn('status', ['diajukan', 'approved_bendahara'])
-            ->latest('tanggal_pengajuan')
-            ->first();
-
         $pengajuanPercepatanMenunggu = $pinjamanAktif->isEmpty()
             ? collect()
             : PengajuanPercepatan::whereIn('pinjaman_id', $pinjamanAktif->pluck('id'))
@@ -100,15 +120,14 @@ class DashboardController extends Controller
                 ->orderBy('tanggal_pengajuan')
                 ->get();
 
-        $pengajuanDitolak = $anggota->pinjaman()->with(['anggota', 'pengaju', 'dicairkanOleh:id,name'])
+        $pengajuanDitolak = $anggota->pinjaman()->with($relasiPinjamanResource)
             ->where('status', 'ditolak')
             ->latest('updated_at')
             ->first();
 
         $angsuranBerikutnya = null;
         foreach ($pinjamanAktif as $pinjaman) {
-            $agg = $pinjaman->agregatJadwalAktif();
-            $terdekat = $pinjaman->angsuranBelumBayar()->orderBy('cicilan_ke')->first();
+            $terdekat = $pinjaman->angsuran->where('status', 'belum_bayar')->sortBy('cicilan_ke')->first();
             if ($terdekat && ($this->terdekatLebihAwal($terdekat, $angsuranBerikutnya))) {
                 $angsuranBerikutnya = [
                     'pinjaman_id' => $pinjaman->id,
@@ -117,22 +136,20 @@ class DashboardController extends Controller
                     'tanggal_jatuh_tempo' => $terdekat->tanggal_jatuh_tempo?->format('Y-m-d'),
                 ];
             }
-            unset($agg);
         }
 
-        $pinjamanIdsAnggota = $anggota->pinjaman()->pluck('id');
         $riwayatSimpanan = $anggota->simpanan()
             ->whereIn('jenis', ['wajib', 'pokok'])
             ->latest('tanggal_input')
             ->take(6)
             ->get();
-        $riwayatAngsuran = $pinjamanIdsAnggota->isEmpty()
-            ? collect()
-            : Angsuran::whereIn('pinjaman_id', $pinjamanIdsAnggota)
-                ->where('status', 'lunas')
-                ->latest('tanggal_konfirmasi_bayar')
-                ->take(4)
-                ->get();
+        $riwayatAngsuran = Angsuran::select('angsuran.*')
+            ->join('pinjaman', 'pinjaman.id', '=', 'angsuran.pinjaman_id')
+            ->where('pinjaman.anggota_id', $anggota->id)
+            ->where('angsuran.status', 'lunas')
+            ->latest('angsuran.tanggal_konfirmasi_bayar')
+            ->take(4)
+            ->get();
         $riwayatGabungan = $riwayatSimpanan->map(fn ($s) => [
             'tipe' => 'simpanan',
             'label' => match ($s->jenis) {
@@ -154,11 +171,10 @@ class DashboardController extends Controller
             ->values()
             ->map(fn ($item) => collect($item)->except('tanggal')->all());
 
-        $rekeningTabunganAktif = $anggota->rekeningTabungan()->where('status', 'aktif')->latest('id')->first();
-        $rekeningTabunganDiajukan = $anggota->rekeningTabungan()->whereIn('status', RekeningTabungan::STATUS_MENUNGGU)->latest('id')->first();
-        $rekeningTabunganTerakhir = $rekeningTabunganAktif
-            ?? $rekeningTabunganDiajukan
-            ?? $anggota->rekeningTabungan()->latest('id')->first();
+        $rekeningTabunganTerakhir = $anggota->rekeningTabungan()
+            ->orderByRaw("CASE status WHEN 'aktif' THEN 1 WHEN 'diajukan' THEN 2 WHEN 'approved_admin' THEN 2 WHEN 'approved_bendahara' THEN 2 ELSE 3 END")
+            ->latest('id')
+            ->first();
 
         $aktivasiTerakhir = PengajuanAktivasi::where('anggota_id', $anggota->id)
             ->whereIn('status', ['diajukan', 'ditolak'])
@@ -249,7 +265,7 @@ class DashboardController extends Controller
 
         $notifHub = app(PersetujuanHubService::class)->ringkasanNotifikasi($user, $user->getAllPermissions()->pluck('name'));
 
-        $pinjamanAntre = Pinjaman::whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara'])
+        $pinjamanAntre = Pinjaman::whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara', 'approved_ketua'])
             ->selectRaw('status, COUNT(*) as jumlah, SUM(cair_oleh_bendahara) as cair')
             ->groupBy('status')
             ->get()
@@ -257,7 +273,7 @@ class DashboardController extends Controller
         $ketuaMenunggu = (int) ($pinjamanAntre['approved_bendahara']->jumlah ?? 0)
             - (int) ($pinjamanAntre['approved_bendahara']->cair ?? 0);
 
-        $pencairan = Pinjaman::where('status', 'approved_ketua')->count();
+        $pencairan = (int) ($pinjamanAntre['approved_ketua']->jumlah ?? 0);
 
         $limitAntre = PengajuanLimit::whereIn('status', ['diajukan', 'approved_bendahara'])
             ->selectRaw('status, COUNT(*) as jumlah')
@@ -271,8 +287,9 @@ class DashboardController extends Controller
 
         $aktivasiAntre = PengajuanAktivasi::where('status', 'diajukan')->count();
 
-        $angsuranBelumBayar = Angsuran::where('status', 'belum_bayar')
-            ->whereHas('pinjaman', fn ($q) => $q->where('status', 'aktif'))
+        $angsuranBelumBayar = Angsuran::join('pinjaman', 'pinjaman.id', '=', 'angsuran.pinjaman_id')
+            ->where('angsuran.status', 'belum_bayar')
+            ->where('pinjaman.status', 'aktif')
             ->count();
 
         $simpananBelumKonfirmasi = Anggota::where('status', 'aktif')

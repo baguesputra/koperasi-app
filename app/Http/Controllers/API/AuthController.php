@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\SessionUserResource;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
@@ -31,7 +32,10 @@ class AuthController extends Controller
             'device_name' => 'nullable|string',
         ]);
 
-        $user = User::whereRaw('UPPER(no_karyawan) = ?', [strtoupper($request->no_karyawan)])->first();
+        $noKaryawan = trim((string) $request->no_karyawan);
+        $user = DB::connection()->getDriverName() === 'sqlite'
+            ? User::whereRaw('UPPER(no_karyawan) = ?', [strtoupper($noKaryawan)])->first()
+            : User::where('no_karyawan', $noKaryawan)->first();
 
         if (! $user || ! Hash::check($request->password, $user->password)) {
             throw ValidationException::withMessages([

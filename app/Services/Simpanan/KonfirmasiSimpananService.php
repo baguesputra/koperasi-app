@@ -38,8 +38,8 @@ class KonfirmasiSimpananService
             );
         }
 
-        $nominalWajib = SettingSimpanan::where('jenis', 'wajib')->value('nominal') ?? 0;
-        $nominalDanaSosial = SettingSimpanan::where('jenis', 'dana_sosial')->value('nominal') ?? 0;
+        $nominalWajib = SettingSimpanan::nominal('wajib');
+        $nominalDanaSosial = SettingSimpanan::nominal('dana_sosial');
 
         return DB::transaction(function () use ($anggotaIds, $bulanPeriode, $inputByUserId, $nominalWajib, $nominalDanaSosial) {
             // Lock baris anggota yang mau diproses, supaya proses lain tidak bisa
@@ -49,9 +49,9 @@ class KonfirmasiSimpananService
                 ->get()
                 ->keyBy('id');
 
-            // Validasi tidak ada tunggakan simpanan wajib periode sebelumnya sebelum konfirmasi bulan ini
-            $tunggakan = $this->simpananWajibTerlambat($bulanPeriode)
-                ->first(fn (array $row) => in_array((int) $row['anggota_id'], array_map('intval', $anggotaIds), true));
+            // Validasi tidak ada tunggakan simpanan wajib periode sebelumnya sebelum konfirmasi bulan ini (hanya anggota batch)
+            $tunggakan = $this->simpananWajibTerlambat($bulanPeriode, null, null, $anggotaIds)
+                ->first();
 
             if ($tunggakan !== null) {
                 throw new RuntimeException(
@@ -176,6 +176,7 @@ class KonfirmasiSimpananService
 
         $perAnggota = Simpanan::with('anggota:id,nama,no_anggota,no_karyawan,cabang,status,foto_url')
             ->whereIn('jenis', ['wajib', 'dana_sosial'])
+            ->when($cabang !== null && $cabang !== '', fn ($q) => $q->whereHas('anggota', fn ($qa) => $qa->where('cabang', $cabang)))
             ->where(function ($q) use ($bulanPeriode, $awalBulan, $akhirBulan) {
                 $q->where('bulan_periode', $bulanPeriode)
                     ->orWhere(fn ($qq) => $qq
@@ -250,7 +251,7 @@ class KonfirmasiSimpananService
      * Daftar tunggakan simpanan wajib dari bulan-bulan sebelumnya (sejak cutoff operasional
      * hingga sebelum bulan berjalan) yang belum memiliki catatan simpanan wajib.
      */
-    public function simpananWajibTerlambat(string $bulanBerjalan, ?string $cabang = null, ?string $hanyaPeriode = null): Collection
+    public function simpananWajibTerlambat(string $bulanBerjalan, ?string $cabang = null, ?string $hanyaPeriode = null, ?array $anggotaIds = null): Collection
     {
         $cutoff = (string) config('koperasi.simpanan_terlambat_mulai', '2026-10');
         if (! preg_match('/^\d{4}-\d{2}$/', $cutoff)) {
@@ -283,6 +284,7 @@ class KonfirmasiSimpananService
         }
 
         $daftarAnggota = Anggota::where('status', 'aktif')
+            ->when($anggotaIds !== null, fn ($q) => $q->whereIn('id', $anggotaIds))
             ->when($cabang !== null && $cabang !== '', fn ($q) => $q->where('cabang', $cabang))
             ->orderBy('nama')
             ->get(['id', 'nama', 'no_anggota', 'no_karyawan', 'cabang', 'foto_url', 'tanggal_jadi_anggota']);
@@ -301,8 +303,8 @@ class KonfirmasiSimpananService
             $sudah["{$row->anggota_id}|{$row->bulan_periode}"] = true;
         }
 
-        $nominalWajib = (float) (SettingSimpanan::where('jenis', 'wajib')->value('nominal') ?? 0);
-        $nominalDanaSosial = (float) (SettingSimpanan::where('jenis', 'dana_sosial')->value('nominal') ?? 0);
+        $nominalWajib = SettingSimpanan::nominal('wajib');
+        $nominalDanaSosial = SettingSimpanan::nominal('dana_sosial');
         $nominalPerAnggota = $nominalWajib + $nominalDanaSosial;
 
         $labelPeriode = [];
@@ -524,8 +526,8 @@ class KonfirmasiSimpananService
             ->get(['anggota_id', 'bulan_periode'])
             ->groupBy('anggota_id');
 
-        $nominalWajib = (float) (SettingSimpanan::where('jenis', 'wajib')->value('nominal') ?? 45_000);
-        $nominalDanaSosial = (float) (SettingSimpanan::where('jenis', 'dana_sosial')->value('nominal') ?? 5_000);
+        $nominalWajib = SettingSimpanan::nominal('wajib', 45_000);
+        $nominalDanaSosial = SettingSimpanan::nominal('dana_sosial', 5_000);
         $nominalPerBulan = $nominalWajib + $nominalDanaSosial;
         $eligibilitas = app(EligibilitasPinjamanService::class);
 
@@ -594,8 +596,8 @@ class KonfirmasiSimpananService
             throw new RuntimeException("Jumlah bulan pembayaran di muka harus antara 1 sampai {$minBulan} bulan.");
         }
 
-        $nominalWajib = (float) (SettingSimpanan::where('jenis', 'wajib')->value('nominal') ?? 45_000);
-        $nominalDanaSosial = (float) (SettingSimpanan::where('jenis', 'dana_sosial')->value('nominal') ?? 5_000);
+        $nominalWajib = SettingSimpanan::nominal('wajib', 45_000);
+        $nominalDanaSosial = SettingSimpanan::nominal('dana_sosial', 5_000);
 
         return DB::transaction(function () use ($anggotaId, $jumlahBulan, $inputByUserId, $mulaiBulan, $minBulan, $nominalWajib, $nominalDanaSosial) {
             $anggota = Anggota::lockForUpdate()->findOrFail($anggotaId);

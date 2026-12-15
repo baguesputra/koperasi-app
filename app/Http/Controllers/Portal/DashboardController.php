@@ -66,7 +66,7 @@ class DashboardController extends Controller
             ->latest('tanggal_pengajuan')
             ->first();
 
-        $aggAktif = $pinjamanAktifCollection->isEmpty() ? null : $anggota->pinjamanAktifDenganAgregat();
+        $aggAktif = Anggota::agregatDariKoleksiPinjamanAktif($pinjamanAktifCollection);
         $cekEligibilitas = $this->eligibilitas->cek($anggota, $aggAktif, pakaiPreloadedAgg: true);
         $cekTambahLimit = $this->eligibilitas->cekEligibilitasTambahLimit(
             $anggota,
@@ -134,22 +134,21 @@ class DashboardController extends Controller
                 'tanggal_format' => $s->tanggal_input->format('d M Y'),
             ]);
 
-        // 1 query angsuran lunas terbaru (ganti load semua pinjaman + semua angsuran lalu flatten)
-        $pinjamanIdsAnggota = $anggota->pinjaman()->pluck('id');
-        $riwayatAngsuran = $pinjamanIdsAnggota->isEmpty()
-            ? collect()
-            : Angsuran::whereIn('pinjaman_id', $pinjamanIdsAnggota)
-                ->where('status', 'lunas')
-                ->latest('tanggal_konfirmasi_bayar')
-                ->take(4)
-                ->get()
-                ->map(fn ($a) => [
-                    'tipe' => 'angsuran',
-                    'label' => "Cicilan ke-{$a->cicilan_ke}",
-                    'nominal' => (float) $a->total_bayar,
-                    'tanggal' => $a->tanggal_konfirmasi_bayar,
-                    'tanggal_format' => $a->tanggal_konfirmasi_bayar?->format('d M Y'),
-                ]);
+        // 1 query JOIN angsuran lunas terbaru (ganti pluck + whereIn)
+        $riwayatAngsuran = Angsuran::select('angsuran.*')
+            ->join('pinjaman', 'pinjaman.id', '=', 'angsuran.pinjaman_id')
+            ->where('pinjaman.anggota_id', $anggota->id)
+            ->where('angsuran.status', 'lunas')
+            ->latest('angsuran.tanggal_konfirmasi_bayar')
+            ->take(4)
+            ->get()
+            ->map(fn ($a) => [
+                'tipe' => 'angsuran',
+                'label' => "Cicilan ke-{$a->cicilan_ke}",
+                'nominal' => (float) $a->total_bayar,
+                'tanggal' => $a->tanggal_konfirmasi_bayar,
+                'tanggal_format' => $a->tanggal_konfirmasi_bayar?->format('d M Y'),
+            ]);
 
         $riwayatGabungan = $riwayatSimpanan->concat($riwayatAngsuran);
 

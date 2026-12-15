@@ -46,7 +46,7 @@ class PercepatanController extends Controller
         }
 
         $rows = PengajuanPercepatan::where('pinjaman_id', $pinjaman->id)
-            ->with(['pinjaman.anggota', 'angsuranBaru'])
+            ->with(['pinjaman.anggota', 'pinjaman.angsuran', 'pinjaman.pengajuanPercepatan.angsuranBaru', 'angsuranBaru'])
             ->orderByDesc('tanggal_pengajuan')
             ->orderByDesc('id')
             ->get();
@@ -182,7 +182,7 @@ class PercepatanController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $pengajuan->loadMissing(['pinjaman.anggota', 'angsuranBaru']);
+        $pengajuan->loadMissing(['pinjaman.anggota', 'pinjaman.angsuran', 'pinjaman.pengajuanPercepatan.angsuranBaru', 'angsuranBaru']);
 
         return response()->json([
             'message' => 'Pengajuan perubahan tenor berhasil dikirim.',

@@ -11,6 +11,7 @@ use App\Models\SettingBungaTabungan;
 use App\Models\SettingTabungan;
 use App\Models\Simpanan;
 use App\Services\Tabungan\PerhitunganBungaTabunganService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -46,19 +47,16 @@ class ListController extends Controller
 
         $cari = trim((string) $request->input('cari', ''));
 
-        $dasar = Pinjaman::with(['anggota', 'pengaju', 'dicairkanOleh:id,name']);
+        $dasar = Pinjaman::with(['anggota', 'pengaju.roles', 'dicairkanOleh:id,name', 'dibatalkanOleh:id,name', 'angsuran', 'pengajuanPercepatan.angsuranBaru']);
         $this->terapkanCari($dasar, $cari);
 
-        $rekap = (clone $dasar)
+        // Rekap mengikuti hasil pencarian (tanpa filter status) ala kartu statistik web.
+        $rekapRows = (clone $dasar)
+            ->setEagerLoads([])
             ->selectRaw('status, COUNT(*) as jumlah, COALESCE(SUM(nominal), 0) as total_nominal')
             ->groupBy('status')
-            ->pluck('total_nominal', 'status');
-
-        // Rekap mengikuti hasil pencarian (tanpa filter status) ala kartu statistik web.
-        $rekapJumlah = (clone $dasar)
-            ->selectRaw('status, COUNT(*) as jumlah')
-            ->groupBy('status')
-            ->pluck('jumlah', 'status');
+            ->get()
+            ->keyBy('status');
 
         $query = clone $dasar;
         if ($status !== '' && $status !== 'semua') {
@@ -78,8 +76,8 @@ class ListController extends Controller
             ],
             'rekap' => collect(self::STATUS_SAH)->map(fn ($s) => [
                 'status' => $s,
-                'jumlah' => (int) ($rekapJumlah[$s] ?? 0),
-                'total_nominal' => (float) ($rekap[$s] ?? 0),
+                'jumlah' => (int) ($rekapRows[$s]->jumlah ?? 0),
+                'total_nominal' => (float) ($rekapRows[$s]->total_nominal ?? 0),
             ])->all(),
         ]);
     }
@@ -104,7 +102,7 @@ class ListController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $query = Anggota::query()->with(['simpanan' => fn ($q) => $q->latest('tanggal_input')]);
+        $query = Anggota::query()->withMax('simpanan as setoran_terakhir_at', 'tanggal_input');
 
         $cari = trim((string) $request->input('cari', ''));
         if ($cari !== '') {
@@ -459,12 +457,22 @@ class ListController extends Controller
 
     private function barisSimpanan(Anggota $a): array
     {
-        $pokok = (float) ($a->agregat_pokok
-            ?? $a->simpanan->where('jenis', 'pokok')->sum('jumlah'));
-        $wajib = (float) ($a->agregat_wajib
-            ?? $a->simpanan->where('jenis', 'wajib')->sum('jumlah'));
-        $sosial = (float) ($a->agregat_sosial
-            ?? $a->simpanan->where('jenis', 'dana_sosial')->sum('jumlah'));
+        $attrs = $a->getAttributes();
+        $pakaiAgregat = array_key_exists('agregat_pokok', $attrs);
+
+        $pokok = $pakaiAgregat
+            ? (float) ($attrs['agregat_pokok'] ?? 0)
+            : (float) $a->simpanan->where('jenis', 'pokok')->sum('jumlah');
+        $wajib = $pakaiAgregat
+            ? (float) ($attrs['agregat_wajib'] ?? 0)
+            : (float) $a->simpanan->where('jenis', 'wajib')->sum('jumlah');
+        $sosial = $pakaiAgregat
+            ? (float) ($attrs['agregat_sosial'] ?? 0)
+            : (float) $a->simpanan->where('jenis', 'dana_sosial')->sum('jumlah');
+
+        $setoranTerakhir = array_key_exists('setoran_terakhir_at', $attrs)
+            ? ($attrs['setoran_terakhir_at'] ? Carbon::parse($attrs['setoran_terakhir_at'])->format('Y-m-d') : null)
+            : $a->simpanan->first()?->tanggal_input?->format('Y-m-d');
 
         return [
             'anggota_id' => $a->id,
@@ -486,7 +494,7 @@ class ListController extends Controller
             'simpanan_wajib' => $wajib,
             'dana_sosial' => $sosial,
             'total_simpanan' => $pokok + $wajib + $sosial,
-            'setoran_terakhir' => $a->simpanan->first()?->tanggal_input?->format('Y-m-d'),
+            'setoran_terakhir' => $setoranTerakhir,
         ];
     }
 

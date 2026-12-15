@@ -41,7 +41,10 @@ class MigrasiPinjamanService
         ) {
             $duplikat = Pinjaman::where('anggota_id', $anggota->id)
                 ->where('nominal', $nominal)
-                ->whereDate('tanggal_pencairan', $tanggalPencairan)
+                ->whereBetween('tanggal_pencairan', [
+                    Carbon::parse($tanggalPencairan)->startOfDay(),
+                    Carbon::parse($tanggalPencairan)->endOfDay(),
+                ])
                 ->exists();
 
             if ($duplikat) {

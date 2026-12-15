@@ -146,7 +146,10 @@ class ShuService
             ->where('anggota.status', 'aktif')
             ->whereIn('pinjaman.status', self::STATUS_CAIIR)
             ->whereNotNull('pinjaman.tanggal_pencairan')
-            ->whereYear('pinjaman.tanggal_pencairan', $tahun)
+            ->whereBetween('pinjaman.tanggal_pencairan', [
+                Carbon::create($tahun, 1, 1)->startOfDay(),
+                Carbon::create($tahun, 12, 31)->endOfDay(),
+            ])
             ->groupBy('pinjaman.anggota_id')
             ->selectRaw('pinjaman.anggota_id as anggota_id, SUM(pinjaman.nominal) as total')
             ->get()
@@ -176,27 +179,42 @@ class ShuService
 
         DB::transaction(function () use ($periode, $baris, $totalModal, $totalTransaksi, $poolSimpanan, $poolTransaksi) {
             $terlihat = [];
+            $rowsUpsert = [];
+            $waktu = now();
+
             foreach ($baris as $anggotaId => $b) {
                 $shuModal = $totalModal > 0 ? $b['modal'] / $totalModal * $poolSimpanan : 0;
                 $shuTrx = $totalTransaksi > 0 ? $b['transaksi'] / $totalTransaksi * $poolTransaksi : 0;
                 $bruto = $shuModal + $shuTrx;
                 $bersih = floor($bruto / 1000) * 1000;
 
-                ShuDetail::updateOrCreate(
-                    ['shu_periode_id' => $periode->id, 'anggota_id' => $anggotaId],
-                    [
-                        'simp_pokok' => round($b['pokok'], 2),
-                        'simp_wajib' => round($b['wajib'], 2),
-                        'modal' => round($b['modal'], 2),
-                        'transaksi' => round($b['transaksi'], 2),
-                        'shu_modal' => round($shuModal, 2),
-                        'shu_transaksi' => round($shuTrx, 2),
-                        'shu_bruto' => round($bruto, 2),
-                        'shu_bersih' => $bersih,
-                    ]
-                );
+                $rowsUpsert[] = [
+                    'shu_periode_id' => $periode->id,
+                    'anggota_id' => $anggotaId,
+                    'simp_pokok' => round($b['pokok'], 2),
+                    'simp_wajib' => round($b['wajib'], 2),
+                    'modal' => round($b['modal'], 2),
+                    'transaksi' => round($b['transaksi'], 2),
+                    'shu_modal' => round($shuModal, 2),
+                    'shu_transaksi' => round($shuTrx, 2),
+                    'shu_bruto' => round($bruto, 2),
+                    'shu_bersih' => $bersih,
+                    'created_at' => $waktu,
+                    'updated_at' => $waktu,
+                ];
                 $terlihat[] = $anggotaId;
             }
+
+            if ($rowsUpsert !== []) {
+                foreach (array_chunk($rowsUpsert, 500) as $chunk) {
+                    ShuDetail::upsert(
+                        $chunk,
+                        ['shu_periode_id', 'anggota_id'],
+                        ['simp_pokok', 'simp_wajib', 'modal', 'transaksi', 'shu_modal', 'shu_transaksi', 'shu_bruto', 'shu_bersih', 'updated_at']
+                    );
+                }
+            }
+
             ShuDetail::where('shu_periode_id', $periode->id)
                 ->when($terlihat !== [], fn ($q) => $q->whereNotIn('anggota_id', $terlihat))
                 ->delete();
@@ -215,16 +233,25 @@ class ShuService
     /** Ringkasan angka periode: komponen + total distribusi + sisa (mirror F20/F24/O15/J247 Excel). */
     public function ringkasan(ShuPeriode $periode): array
     {
+        $periode->loadMissing('customKomponen');
         $komponen = $periode->nominalKomponen();
         $agregat = ShuDetail::where('shu_periode_id', $periode->id)
-            ->selectRaw('COUNT(*) as anggota, COALESCE(SUM(modal),0) as modal,
+            ->selectRaw("COUNT(*) as anggota, COALESCE(SUM(modal),0) as modal,
                 COALESCE(SUM(transaksi),0) as transaksi, COALESCE(SUM(shu_bruto),0) as bruto,
                 COALESCE(SUM(shu_bersih),0) as bersih,
-                SUM(CASE WHEN status_bayar = \'sudah\' THEN 1 ELSE 0 END) as sudah_bayar,
-                COALESCE(SUM(CASE WHEN status_bayar = \'sudah\' THEN shu_bersih ELSE 0 END),0) as terbayar')
+                SUM(CASE WHEN status_bayar = 'sudah' THEN 1 ELSE 0 END) as sudah_bayar,
+                COALESCE(SUM(CASE WHEN status_bayar = 'sudah' THEN shu_bersih ELSE 0 END),0) as terbayar,
+                SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'belum' AND pilihan_anggota = 'belum' THEN 1 ELSE 0 END) as belum_memilih,
+                COALESCE(SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'belum' AND pilihan_anggota = 'belum' THEN shu_bersih ELSE 0 END), 0) as belum_memilih_nominal,
+                SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'belum' AND pilihan_anggota = 'cairkan' THEN 1 ELSE 0 END) as siap_dicairkan,
+                COALESCE(SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'belum' AND pilihan_anggota = 'cairkan' THEN shu_bersih ELSE 0 END), 0) as siap_dicairkan_nominal,
+                SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'belum' AND pilihan_anggota = 'cairkan' AND (rekening_nomor IS NULL OR rekening_nomor = '') THEN 1 ELSE 0 END) as siap_tanpa_rekening,
+                SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'sudah' AND (metode_penyaluran IS NULL OR metode_penyaluran != 'tabungan') THEN 1 ELSE 0 END) as sudah_dicairkan,
+                COALESCE(SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'sudah' AND (metode_penyaluran IS NULL OR metode_penyaluran != 'tabungan') THEN shu_bersih ELSE 0 END), 0) as sudah_dicairkan_nominal,
+                SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'sudah' AND metode_penyaluran = 'tabungan' THEN 1 ELSE 0 END) as sudah_ditabungkan,
+                COALESCE(SUM(CASE WHEN shu_bersih > 0 AND status_bayar = 'sudah' AND metode_penyaluran = 'tabungan' THEN shu_bersih ELSE 0 END), 0) as sudah_ditabungkan_nominal")
             ->first();
 
-        $periode->loadMissing('customKomponen');
         $poolAnggota = $komponen['jasa_simpanan'] + $komponen['jasa_transaksi'];
         $sisaPembulatan = round($poolAnggota - (float) ($agregat->bruto ?? 0), 2);
         $belumDiserahkan = round((float) ($agregat->bruto ?? 0) - (float) ($agregat->bersih ?? 0), 2);
@@ -250,20 +277,7 @@ class ShuService
         $sudahBayarKomponen = (int) $komponenBayar->where('status_bayar', 'sudah')->count();
         $jumlahKomponenBayar = (int) $komponenBayar->count();
 
-        $penyaluranAgg = ShuDetail::where('shu_periode_id', $periode->id)
-            ->where('shu_bersih', '>', 0)
-            ->selectRaw("
-                SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'belum' THEN 1 ELSE 0 END) as belum_memilih,
-                COALESCE(SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'belum' THEN shu_bersih ELSE 0 END), 0) as belum_memilih_nominal,
-                SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'cairkan' THEN 1 ELSE 0 END) as siap_dicairkan,
-                COALESCE(SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'cairkan' THEN shu_bersih ELSE 0 END), 0) as siap_dicairkan_nominal,
-                SUM(CASE WHEN status_bayar = 'belum' AND pilihan_anggota = 'cairkan' AND (rekening_nomor IS NULL OR rekening_nomor = '') THEN 1 ELSE 0 END) as siap_tanpa_rekening,
-                SUM(CASE WHEN status_bayar = 'sudah' AND (metode_penyaluran IS NULL OR metode_penyaluran != 'tabungan') THEN 1 ELSE 0 END) as sudah_dicairkan,
-                COALESCE(SUM(CASE WHEN status_bayar = 'sudah' AND (metode_penyaluran IS NULL OR metode_penyaluran != 'tabungan') THEN shu_bersih ELSE 0 END), 0) as sudah_dicairkan_nominal,
-                SUM(CASE WHEN status_bayar = 'sudah' AND metode_penyaluran = 'tabungan' THEN 1 ELSE 0 END) as sudah_ditabungkan,
-                COALESCE(SUM(CASE WHEN status_bayar = 'sudah' AND metode_penyaluran = 'tabungan' THEN shu_bersih ELSE 0 END), 0) as sudah_ditabungkan_nominal
-            ")
-            ->first();
+        $penyaluranAgg = $agregat;
 
         return [
             'komponen' => $komponen,
@@ -392,6 +406,17 @@ class ShuService
         }
 
         if (! $paksa && ! $periode->lewatBatasPilihan()) {
+            return 0;
+        }
+
+        // Hindari membuka DB::transaction + FOR UPDATE saat GET jika tidak ada lagi kandidat.
+        $adaKandidat = ShuDetail::where('shu_periode_id', $periode->id)
+            ->where('status_bayar', 'belum')
+            ->where('pilihan_anggota', 'belum')
+            ->where('shu_bersih', '>', 0)
+            ->exists();
+
+        if (! $adaKandidat) {
             return 0;
         }
 
@@ -612,9 +637,15 @@ class ShuService
 
         try {
             return DB::transaction(function () use ($periode, $ids, $akun, $tglStr, $fileMeta, $catatan, $userId) {
-                $details = ShuDetail::where('shu_periode_id', $periode->id)
+                $periodeLocked = ShuPeriode::lockForUpdate()->findOrFail($periode->id);
+                if (! $periodeLocked->isFinal()) {
+                    throw new RuntimeException('Periode SHU belum difinalisasi.');
+                }
+
+                $details = ShuDetail::where('shu_periode_id', $periodeLocked->id)
                     ->whereIn('id', $ids)
                     ->with(['anggota.rekening' => fn ($q) => $q->orderByDesc('is_default')->orderBy('id')])
+                    ->orderBy('id')
                     ->lockForUpdate()
                     ->get();
 
@@ -723,41 +754,45 @@ class ShuService
     /** Bayar SHU satu anggota tunai/transfer via JurnalKas (periode harus final). */
     public function bayarDetail(ShuDetail $detail, string $akun, string $tanggal, int $userId): ShuDetail
     {
-        $periode = $detail->periode;
-        if (! $periode->isFinal()) {
-            throw new RuntimeException('Periode SHU belum difinalisasi.');
-        }
-        if ($detail->sudahDibayar()) {
-            throw new RuntimeException('SHU anggota ini sudah dibayar.');
-        }
         if (! in_array($akun, ['bank', 'kas_kecil'], true)) {
             throw new RuntimeException("Sumber dana '{$akun}' tidak dikenal.");
         }
 
         $tglStr = Carbon::parse($tanggal)->format('Y-m-d');
 
-        return DB::transaction(function () use ($detail, $periode, $akun, $tglStr, $userId) {
-            $bersih = (float) $detail->shu_bersih;
+        return DB::transaction(function () use ($detail, $akun, $tglStr, $userId) {
+            $detailLocked = ShuDetail::with(['periode', 'anggota'])
+                ->lockForUpdate()
+                ->findOrFail($detail->id);
+            $periode = $detailLocked->periode;
+
+            if (! $periode->isFinal()) {
+                throw new RuntimeException('Periode SHU belum difinalisasi.');
+            }
+            if ($detailLocked->sudahDibayar()) {
+                throw new RuntimeException('SHU anggota ini sudah dibayar.');
+            }
+
+            $bersih = (float) $detailLocked->shu_bersih;
             $jurnalId = null;
 
             if ($bersih > 0) {
-                $detail->loadMissing('anggota');
                 $jurnal = $this->jurnalKas->catat(
                     tipe: 'keluar',
                     kategori: 'pembayaran_shu',
                     kantong: $akun,
                     jumlah: $bersih,
-                    keterangan: "Pembayaran SHU {$periode->tahun_buku} — {$detail->anggota->nama}",
-                    referensiId: $detail->id,
+                    keterangan: "Pembayaran SHU {$periode->tahun_buku} — {$detailLocked->anggota->nama}",
+                    referensiId: $detailLocked->id,
                     tanggal: $tglStr,
                     userId: $userId,
                 );
                 $jurnalId = $jurnal->id;
             }
 
-            $detail->update([
-                'pilihan_anggota' => $detail->pilihan_anggota === 'belum' ? 'cairkan' : $detail->pilihan_anggota,
-                'dipilih_pada' => $detail->dipilih_pada ?? now(),
+            $detailLocked->update([
+                'pilihan_anggota' => $detailLocked->pilihan_anggota === 'belum' ? 'cairkan' : $detailLocked->pilihan_anggota,
+                'dipilih_pada' => $detailLocked->dipilih_pada ?? now(),
                 'status_bayar' => 'sudah',
                 'metode_penyaluran' => $akun === 'kas_kecil' ? 'tunai' : 'transfer',
                 'dibayar_pada' => now(),
@@ -768,12 +803,12 @@ class ShuService
 
             AuditLog::catat(
                 aksi: 'shu_dibayar',
-                keterangan: "SHU {$periode->tahun_buku} {$detail->anggota->nama} dibayar: ".number_format($bersih, 0, ',', '.')." via {$akun}",
-                dataBaru: ['shu_detail_id' => $detail->id, 'jurnal_id' => $jurnalId],
+                keterangan: "SHU {$periode->tahun_buku} {$detailLocked->anggota->nama} dibayar: ".number_format($bersih, 0, ',', '.')." via {$akun}",
+                dataBaru: ['shu_detail_id' => $detailLocked->id, 'jurnal_id' => $jurnalId],
                 userId: $userId,
             );
 
-            return $detail->refresh();
+            return $detailLocked->refresh();
         });
     }
 
@@ -785,7 +820,8 @@ class ShuService
         }
 
         $n = 0;
-        ShuDetail::where('shu_periode_id', $periode->id)
+        ShuDetail::with('anggota')
+            ->where('shu_periode_id', $periode->id)
             ->where('status_bayar', 'belum')
             ->orderBy('id')
             ->chunkById(100, function ($chunk) use ($akun, $tanggal, $userId, &$n) {
@@ -804,8 +840,8 @@ class ShuService
      */
     public function syncPembayaranKomponen(ShuPeriode $periode): Collection
     {
-        $komponen = $periode->nominalKomponen();
         $periode->loadMissing('customKomponen');
+        $komponen = $periode->nominalKomponen();
 
         $rincianPengurus = $periode->pengurus_rincian ?? [];
         $totalPengurusRiil = ! empty($rincianPengurus) ? (float) collect($rincianPengurus)->sum('nominal') : 0.0;
@@ -851,39 +887,64 @@ class ShuService
             ];
         }
 
-        DB::transaction(function () use ($periode, $target) {
-            $existing = $periode->pembayaranKomponen()->get()->keyBy('kode_komponen');
+        $existing = $periode->pembayaranKomponen()->orderBy('id')->get()->keyBy('kode_komponen');
 
-            // Hapus yang tidak ada di target jika belum dibayar
-            foreach ($existing as $kode => $row) {
-                if (! isset($target[$kode]) && $row->status_bayar !== 'sudah') {
-                    $row->delete();
-                }
+        $hapusIds = [];
+        $updates = [];
+        $creates = [];
+
+        foreach ($existing as $kode => $row) {
+            if (! isset($target[$kode]) && $row->status_bayar !== 'sudah') {
+                $hapusIds[] = $row->id;
+            }
+        }
+
+        foreach ($target as $kode => $data) {
+            if ($data['nominal'] <= 0 && ! isset($existing[$kode])) {
+                continue;
             }
 
-            foreach ($target as $kode => $data) {
-                if ($data['nominal'] <= 0 && ! isset($existing[$kode])) {
-                    continue;
-                }
+            if (isset($existing[$kode])) {
+                $row = $existing[$kode];
+                if ($row->status_bayar !== 'sudah') {
+                    $berubah = $row->nama_komponen !== $data['nama']
+                        || round((float) $row->nominal, 2) !== round((float) $data['nominal'], 2)
+                        || ($row->rincian ?? null) != $data['rincian'];
 
-                if (isset($existing[$kode])) {
-                    $row = $existing[$kode];
-                    if ($row->status_bayar !== 'sudah') {
-                        $row->update([
-                            'nama_komponen' => $data['nama'],
-                            'nominal' => $data['nominal'],
-                            'rincian' => $data['rincian'],
-                        ]);
+                    if ($berubah) {
+                        $updates[] = ['row' => $row, 'data' => $data];
                     }
-                } else {
-                    $periode->pembayaranKomponen()->create([
-                        'kode_komponen' => $kode,
-                        'nama_komponen' => $data['nama'],
-                        'nominal' => $data['nominal'],
-                        'status_bayar' => 'belum',
-                        'rincian' => $data['rincian'],
-                    ]);
                 }
+            } else {
+                $creates[] = [
+                    'kode_komponen' => $kode,
+                    'nama_komponen' => $data['nama'],
+                    'nominal' => $data['nominal'],
+                    'status_bayar' => 'belum',
+                    'rincian' => $data['rincian'],
+                ];
+            }
+        }
+
+        if ($hapusIds === [] && $updates === [] && $creates === []) {
+            return $existing->values();
+        }
+
+        DB::transaction(function () use ($periode, $hapusIds, $updates, $creates) {
+            if ($hapusIds !== []) {
+                ShuKomponenPembayaran::whereIn('id', $hapusIds)->delete();
+            }
+
+            foreach ($updates as $u) {
+                $u['row']->update([
+                    'nama_komponen' => $u['data']['nama'],
+                    'nominal' => $u['data']['nominal'],
+                    'rincian' => $u['data']['rincian'],
+                ]);
+            }
+
+            foreach ($creates as $create) {
+                $periode->pembayaranKomponen()->create($create);
             }
         });
 
@@ -911,26 +972,32 @@ class ShuService
     /** Bayar satu komponen alokasi SHU non-anggota tunai/transfer via JurnalKas (periode harus final). */
     public function bayarKomponen(ShuKomponenPembayaran $bayar, string $akun, string $tanggal, int $userId): ShuKomponenPembayaran
     {
-        $periode = $bayar->periode;
-        if (! $periode->isFinal()) {
-            throw new RuntimeException('Periode SHU belum difinalisasi.');
-        }
-        if ($bayar->sudahDibayar()) {
-            throw new RuntimeException("Komponen '{$bayar->nama_komponen}' sudah dibayar.");
-        }
         if (! in_array($akun, ['bank', 'kas_kecil'], true)) {
             throw new RuntimeException("Sumber dana '{$akun}' tidak dikenal.");
         }
-        if ((float) $bayar->nominal <= 0) {
-            throw new RuntimeException("Nominal '{$bayar->nama_komponen}' Rp 0.");
-        }
 
-        return DB::transaction(function () use ($bayar, $periode, $akun, $tanggal, $userId) {
-            $nominal = (float) $bayar->nominal;
+        $tglStr = Carbon::parse($tanggal)->format('Y-m-d');
+
+        return DB::transaction(function () use ($bayar, $akun, $tglStr, $userId) {
+            $bayarLocked = ShuKomponenPembayaran::with('periode')
+                ->lockForUpdate()
+                ->findOrFail($bayar->id);
+            $periode = $bayarLocked->periode;
+
+            if (! $periode->isFinal()) {
+                throw new RuntimeException('Periode SHU belum difinalisasi.');
+            }
+            if ($bayarLocked->sudahDibayar()) {
+                throw new RuntimeException("Komponen '{$bayarLocked->nama_komponen}' sudah dibayar.");
+            }
+            $nominal = (float) $bayarLocked->nominal;
+            if ($nominal <= 0) {
+                throw new RuntimeException("Nominal '{$bayarLocked->nama_komponen}' Rp 0.");
+            }
 
             $subJudul = null;
-            if (! empty($bayar->rincian) && is_array($bayar->rincian)) {
-                $teks = collect($bayar->rincian)->map(function ($r) {
+            if (! empty($bayarLocked->rincian) && is_array($bayarLocked->rincian)) {
+                $teks = collect($bayarLocked->rincian)->map(function ($r) {
                     $nama = trim((string) ($r['nama'] ?? ''));
                     $jabatan = trim((string) ($r['jabatan'] ?? ''));
                     $nom = (float) ($r['nominal'] ?? 0);
@@ -946,16 +1013,16 @@ class ShuService
                 kategori: 'pembayaran_shu',
                 kantong: $akun,
                 jumlah: $nominal,
-                keterangan: "Pembayaran SHU {$periode->tahun_buku} — {$bayar->nama_komponen}",
-                referensiId: $bayar->id,
-                tanggal: Carbon::parse($tanggal)->format('Y-m-d'),
+                keterangan: "Pembayaran SHU {$periode->tahun_buku} — {$bayarLocked->nama_komponen}",
+                referensiId: $bayarLocked->id,
+                tanggal: $tglStr,
                 userId: $userId,
                 subJudul: $subJudul ?: null,
             );
 
-            $bayar->update([
+            $bayarLocked->update([
                 'status_bayar' => 'sudah',
-                'tanggal_bayar' => Carbon::parse($tanggal)->format('Y-m-d'),
+                'tanggal_bayar' => $tglStr,
                 'dibayar_pada' => now(),
                 'dibayar_oleh' => $userId,
                 'jurnal_id' => $jurnal->id,
@@ -964,12 +1031,12 @@ class ShuService
 
             AuditLog::catat(
                 aksi: 'shu_komponen_dibayar',
-                keterangan: "SHU {$periode->tahun_buku} {$bayar->nama_komponen} dibayar: ".number_format($nominal, 0, ',', '.')." via {$akun}",
-                dataBaru: ['shu_komponen_pembayaran_id' => $bayar->id, 'jurnal_id' => $jurnal->id],
+                keterangan: "SHU {$periode->tahun_buku} {$bayarLocked->nama_komponen} dibayar: ".number_format($nominal, 0, ',', '.')." via {$akun}",
+                dataBaru: ['shu_komponen_pembayaran_id' => $bayarLocked->id, 'jurnal_id' => $jurnal->id],
                 userId: $userId,
             );
 
-            return $bayar->refresh();
+            return $bayarLocked->refresh();
         });
     }
 

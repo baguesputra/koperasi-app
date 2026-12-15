@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Portal;
 
 use App\Http\Controllers\Controller;
 use App\Models\PengajuanTransaksiTabungan;
-use App\Models\RekeningTabungan;
 use App\Models\SettingBungaTabungan;
 use App\Models\SettingTabungan;
 use App\Services\Security\PinSecurityService;
@@ -34,11 +33,11 @@ class TabunganController extends Controller
         $setting = SettingTabungan::current();
         $bungaAktif = SettingBungaTabungan::persentaseAktif();
 
-        $rekeningAktif = $anggota->rekeningTabungan()->where('status', 'aktif')->latest('id')->first();
-        $rekeningDiajukan = $anggota->rekeningTabungan()->whereIn('status', RekeningTabungan::STATUS_MENUNGGU)->latest('id')->first();
-        $rekeningTerakhir = $rekeningAktif
-            ?? $rekeningDiajukan
-            ?? $anggota->rekeningTabungan()->latest('id')->first();
+        $rekeningTerakhir = $anggota->rekeningTabungan()
+            ->orderByRaw("CASE status WHEN 'aktif' THEN 1 WHEN 'diajukan' THEN 2 WHEN 'approved_admin' THEN 2 WHEN 'approved_bendahara' THEN 2 ELSE 3 END")
+            ->latest('id')
+            ->first();
+        $rekeningAktif = ($rekeningTerakhir && $rekeningTerakhir->status === 'aktif') ? $rekeningTerakhir : null;
 
         $estimasiBunga = null;
         $ringkasanBunga = ['tahun_ini' => 0.0, 'kumulatif' => 0.0];
@@ -52,11 +51,12 @@ class TabunganController extends Controller
             $estimasiBunga = $this->bungaService->estimasiBulanBerjalan($rekeningAktif);
 
             $tahunIni = (string) now()->year;
+            $bungaAgg = $rekeningAktif->bungaPeriode()
+                ->selectRaw('COALESCE(SUM(CASE WHEN periode LIKE ? THEN bunga_bersih ELSE 0 END), 0) as tahun_ini, COALESCE(SUM(bunga_bersih), 0) as kumulatif', ["{$tahunIni}-%"])
+                ->first();
             $ringkasanBunga = [
-                'tahun_ini' => (float) $rekeningAktif->bungaPeriode()
-                    ->where('periode', 'like', "{$tahunIni}-%")
-                    ->sum('bunga_bersih'),
-                'kumulatif' => (float) $rekeningAktif->bungaPeriode()->sum('bunga_bersih'),
+                'tahun_ini' => (float) ($bungaAgg->tahun_ini ?? 0),
+                'kumulatif' => (float) ($bungaAgg->kumulatif ?? 0),
             ];
 
             $pengajuanList = $rekeningAktif->pengajuanTransaksi()

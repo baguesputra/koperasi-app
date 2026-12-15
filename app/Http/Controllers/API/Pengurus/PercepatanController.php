@@ -33,7 +33,7 @@ class PercepatanController extends Controller
             return response()->json(['message' => 'Tab tidak dikenal. Gunakan: menunggu, riwayat.'], 422);
         }
 
-        $query = PengajuanPercepatan::with(['pinjaman.anggota', 'angsuranBaru']);
+        $query = PengajuanPercepatan::with(['pinjaman.anggota', 'pinjaman.angsuran', 'pinjaman.pengajuanPercepatan.angsuranBaru', 'angsuranBaru']);
         if ($tab === 'riwayat') {
             $rows = $query->whereIn('status', ['aktif', 'ditolak'])
                 ->latest('updated_at')
@@ -81,7 +81,7 @@ class PercepatanController extends Controller
             return response()->json(['message' => $e->getMessage()], $this->kodeKesalahanStatus($e));
         }
 
-        $pengajuan->refresh()->loadMissing(['pinjaman.anggota']);
+        $pengajuan->refresh()->loadMissing(['pinjaman.anggota', 'pinjaman.angsuran', 'pinjaman.pengajuanPercepatan.angsuranBaru', 'angsuranBaru']);
 
         return response()->json([
             'message' => $pesan,
@@ -141,7 +141,7 @@ class PercepatanController extends Controller
             return response()->json(['message' => $e->getMessage()], $this->kodeKesalahanStatus($e));
         }
 
-        $pengajuan->refresh()->loadMissing(['pinjaman.anggota']);
+        $pengajuan->refresh()->loadMissing(['pinjaman.anggota', 'pinjaman.angsuran', 'pinjaman.pengajuanPercepatan.angsuranBaru', 'angsuranBaru']);
 
         return response()->json([
             'message' => $pesan,

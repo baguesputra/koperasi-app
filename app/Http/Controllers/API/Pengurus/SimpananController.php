@@ -9,6 +9,7 @@ use App\Services\Simpanan\KonfirmasiSimpananService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class SimpananController extends Controller
@@ -103,12 +104,40 @@ class SimpananController extends Controller
 
         $request->validate([
             'anggota_ids' => ['required_without:items', 'array', 'min:1'],
-            'anggota_ids.*' => ['integer', 'exists:anggota,id'],
+            'anggota_ids.*' => ['integer', 'min:1'],
             'bulan_periode' => ['nullable', 'date_format:Y-m'],
             'items' => ['required_without:anggota_ids', 'array', 'min:1'],
-            'items.*.anggota_id' => ['required', 'integer', 'exists:anggota,id'],
+            'items.*.anggota_id' => ['required', 'integer', 'min:1'],
             'items.*.bulan_periode' => ['required', 'date_format:Y-m'],
         ]);
+
+        // Validasi batch 1 query (ganti N queries `exists:anggota,id` pada array)
+        $anggotaIdsCek = collect($request->input('anggota_ids', []))
+            ->merge(collect($request->input('items', []))->pluck('anggota_id'))
+            ->filter(fn ($id) => is_numeric($id))
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        if ($anggotaIdsCek->isNotEmpty()) {
+            $adaDiDb = Anggota::whereIn('id', $anggotaIdsCek)->pluck('id')->flip();
+            $errors = [];
+
+            foreach ($request->input('anggota_ids', []) as $idx => $id) {
+                if (! $adaDiDb->has((int) $id)) {
+                    $errors["anggota_ids.{$idx}"] = ['The selected anggota_ids.'.$idx.' is invalid.'];
+                }
+            }
+            foreach ($request->input('items', []) as $idx => $item) {
+                if (! $adaDiDb->has((int) ($item['anggota_id'] ?? 0))) {
+                    $errors["items.{$idx}.anggota_id"] = ['The selected items.'.$idx.'.anggota_id is invalid.'];
+                }
+            }
+
+            if ($errors !== []) {
+                throw ValidationException::withMessages($errors);
+            }
+        }
 
         $nominal = $this->nominalPerAnggota();
 

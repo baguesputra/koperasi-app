@@ -220,19 +220,18 @@ class LaporanRegistry
                     // III. Modal & Ekuitas
                     // Simpanan anggota aktif maupun nonaktif (mis. dinonaktifkan karena penghapusan pinjaman,
                     // di mana simpanan belum dicairkan/resign) tetap tercatat pada Simpanan Pokok & Wajib.
-                    $simpananPokok = round((float) DB::table('simpanan')
+                    $simpananEkuitas = DB::table('simpanan')
                         ->join('anggota', 'anggota.id', '=', 'simpanan.anggota_id')
-                        ->where('simpanan.jenis', 'pokok')
+                        ->whereIn('simpanan.jenis', ['pokok', 'wajib'])
                         ->whereIn('anggota.status', ['aktif', 'nonaktif'])
                         ->where('simpanan.tanggal_input', '<=', $cutoff)
-                        ->sum('simpanan.jumlah'), 2);
-
-                    $simpananWajib = round((float) DB::table('simpanan')
-                        ->join('anggota', 'anggota.id', '=', 'simpanan.anggota_id')
-                        ->where('simpanan.jenis', 'wajib')
-                        ->whereIn('anggota.status', ['aktif', 'nonaktif'])
-                        ->where('simpanan.tanggal_input', '<=', $cutoff)
-                        ->sum('simpanan.jumlah'), 2);
+                        ->selectRaw("
+                            COALESCE(SUM(CASE WHEN simpanan.jenis = 'pokok' THEN simpanan.jumlah ELSE 0 END), 0) as pokok,
+                            COALESCE(SUM(CASE WHEN simpanan.jenis = 'wajib' THEN simpanan.jumlah ELSE 0 END), 0) as wajib
+                        ")
+                        ->first();
+                    $simpananPokok = round((float) ($simpananEkuitas->pokok ?? 0), 2);
+                    $simpananWajib = round((float) ($simpananEkuitas->wajib ?? 0), 2);
 
                     $shu = self::shuTahunBerjalan($tahun, $cutoff);
                     $shuNilai = round((float) $shu['shu'], 2);
@@ -357,21 +356,27 @@ class LaporanRegistry
                 'data' => function (Request $r) {
                     $tahun = (int) ($r->input('tahun') ?? now()->format('Y'));
 
-                    // ponytail: dikelompokkan di PHP (bukan SQL MONTH()) supaya portabel mysql/sqlite
                     $awal = sprintf('%04d-01-01 00:00:00', $tahun);
                     $akhir = sprintf('%04d-12-31 23:59:59', $tahun);
+                    $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+                    $exprBulan = $isSqlite
+                        ? "CAST(strftime('%m', tanggal_konfirmasi_bayar) AS INTEGER)"
+                        : 'MONTH(tanggal_konfirmasi_bayar)';
+
                     $kumpulkan = fn ($model) => $model::query()
                         ->where('status', 'lunas')
                         ->whereBetween('tanggal_konfirmasi_bayar', [$awal, $akhir])
-                        ->get(['tanggal_konfirmasi_bayar', 'nominal_pokok', 'nominal_bunga']);
+                        ->selectRaw("{$exprBulan} as bulan, COUNT(*) as jml, COALESCE(SUM(nominal_pokok), 0) as pokok, COALESCE(SUM(nominal_bunga), 0) as bunga")
+                        ->groupByRaw($exprBulan)
+                        ->get();
 
                     $perBulan = [];
                     foreach ($kumpulkan(Angsuran::class)->concat($kumpulkan(AngsuranPercepatan::class)) as $a) {
-                        $b = (int) $a->tanggal_konfirmasi_bayar->format('n');
+                        $b = (int) $a->bulan;
                         $perBulan[$b] ??= [0, 0.0, 0.0];
-                        $perBulan[$b][0]++;
-                        $perBulan[$b][1] += (float) $a->nominal_pokok;
-                        $perBulan[$b][2] += (float) $a->nominal_bunga;
+                        $perBulan[$b][0] += (int) $a->jml;
+                        $perBulan[$b][1] += (float) $a->pokok;
+                        $perBulan[$b][2] += (float) $a->bunga;
                     }
                     ksort($perBulan);
 
@@ -501,14 +506,7 @@ class LaporanRegistry
                         ? $statusInput
                         : null;
 
-                    $q = Pinjaman::with([
-                        'anggota',
-                        'angsuran' => fn ($aq) => $aq->where('status', '!=', 'digantikan')->orderBy('cicilan_ke'),
-                        'pengajuanPercepatan' => fn ($pq) => $pq->where('status', 'aktif')
-                            ->latest('created_at')
-                            ->latest('id')
-                            ->with(['angsuranBaru' => fn ($bq) => $bq->orderBy('cicilan_ke')]),
-                    ])->orderBy('tanggal_pengajuan');
+                    $q = Pinjaman::with('anggota')->orderBy('tanggal_pengajuan');
 
                     if (! $semuaPeriode) {
                         [$dari, $sampai] = self::rentang($r);
@@ -567,6 +565,16 @@ class LaporanRegistry
                     }
 
                     $pinjamanList = $q->get()->values();
+                    $aktifList = $pinjamanList->where('status', 'aktif');
+                    if ($aktifList->isNotEmpty()) {
+                        $aktifList->load([
+                            'angsuran' => fn ($aq) => $aq->where('status', '!=', 'digantikan')->orderBy('cicilan_ke'),
+                            'pengajuanPercepatan' => fn ($pq) => $pq->where('status', 'aktif')
+                                ->latest('created_at')
+                                ->latest('id')
+                                ->with(['angsuranBaru' => fn ($bq) => $bq->orderBy('cicilan_ke')]),
+                        ]);
+                    }
                     $semuaItem = [];
                     $itemPerGrup = [];
 
@@ -842,14 +850,17 @@ class LaporanRegistry
                 'filter' => ['tipe' => 'tanpa_periode', 'ekstra' => ['status_anggota', 'cabang']],
                 'periodeDefault' => fn () => [],
                 'data' => function (Request $r) {
-                    $q = DB::table('simpanan')
-                        ->join('anggota', 'anggota.id', '=', 'simpanan.anggota_id')
-                        ->groupBy('anggota.id', 'anggota.no_karyawan', 'anggota.nama', 'anggota.cabang')
+                    $simpananSub = DB::table('simpanan')
+                        ->groupBy('anggota_id')
+                        ->selectRaw("anggota_id,
+                            SUM(CASE WHEN jenis='pokok' THEN jumlah ELSE 0 END) as pokok,
+                            SUM(CASE WHEN jenis='wajib' THEN jumlah ELSE 0 END) as wajib,
+                            SUM(CASE WHEN jenis='dana_sosial' THEN jumlah ELSE 0 END) as sosial");
+
+                    $q = DB::table('anggota')
+                        ->joinSub($simpananSub, 's', 's.anggota_id', '=', 'anggota.id')
                         ->orderBy('anggota.nama')
-                        ->selectRaw("anggota.no_karyawan, anggota.nama, anggota.cabang,
-                            SUM(CASE WHEN jenis='pokok' THEN jumlah ELSE 0 END) pokok,
-                            SUM(CASE WHEN jenis='wajib' THEN jumlah ELSE 0 END) wajib,
-                            SUM(CASE WHEN jenis='dana_sosial' THEN jumlah ELSE 0 END) sosial");
+                        ->select(['anggota.no_karyawan', 'anggota.nama', 'anggota.cabang', 's.pokok', 's.wajib', 's.sosial']);
                     if (in_array($r->input('status_anggota'), ['aktif', 'resign'])) {
                         $q->where('anggota.status', $r->input('status_anggota'));
                     }
@@ -902,38 +913,28 @@ class LaporanRegistry
                 'data' => function (Request $r) {
                     $tahun = (int) ($r->input('tahun') ?? now()->format('Y'));
 
-                    // ponytail: dikelompokkan di PHP agar portabel mysql/sqlite
-                    $rowsRaw = DB::table('simpanan')
+                    $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+                    $exprBulan = $isSqlite
+                        ? "CAST(strftime('%m', tanggal_input) AS INTEGER)"
+                        : 'MONTH(tanggal_input)';
+
+                    $rowsAgg = DB::table('simpanan')
                         ->whereIn('jenis', ['wajib', 'dana_sosial'])
                         ->whereBetween('tanggal_input', [sprintf('%04d-01-01 00:00:00', $tahun), sprintf('%04d-12-31 23:59:59', $tahun)])
-                        ->get(['anggota_id', 'jenis', 'jumlah', 'tanggal_input']);
-
-                    $perBulan = [];
-                    foreach ($rowsRaw as $s) {
-                        $b = (int) Carbon::parse($s->tanggal_input)->format('n');
-                        $perBulan[$b] ??= [0, 0.0, 0.0];
-                        if ($s->jenis === 'wajib') {
-                            $perBulan[$b][1] += (float) $s->jumlah;
-                        } else {
-                            $perBulan[$b][2] += (float) $s->jumlah;
-                        }
-                    }
-
-                    $penerimaWajib = [];
-                    foreach ($rowsRaw as $s) {
-                        if ($s->jenis === 'wajib') {
-                            $b = (int) Carbon::parse($s->tanggal_input)->format('n');
-                            $penerimaWajib[$b][$s->anggota_id] = true;
-                        }
-                    }
+                        ->selectRaw("{$exprBulan} as bulan,
+                            COUNT(DISTINCT CASE WHEN jenis = 'wajib' THEN anggota_id END) as jml_anggota,
+                            COALESCE(SUM(CASE WHEN jenis = 'wajib' THEN jumlah ELSE 0 END), 0) as wajib,
+                            COALESCE(SUM(CASE WHEN jenis = 'dana_sosial' THEN jumlah ELSE 0 END), 0) as sosial")
+                        ->groupByRaw($exprBulan)
+                        ->orderByRaw($exprBulan)
+                        ->get();
 
                     $namaBulan = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
                     $rows = [];
-                    ksort($perBulan);
-                    foreach ($perBulan as $bulan => [$jml, $w, $s]) {
-                        $wajib = round($w, 2);
-                        $sosial = round($s, 2);
-                        $rows[] = [$namaBulan[$bulan], count($penerimaWajib[$bulan] ?? []), $wajib, $sosial, round($wajib + $sosial, 2)];
+                    foreach ($rowsAgg as $row) {
+                        $wajib = round((float) $row->wajib, 2);
+                        $sosial = round((float) $row->sosial, 2);
+                        $rows[] = [$namaBulan[(int) $row->bulan], (int) $row->jml_anggota, $wajib, $sosial, round($wajib + $sosial, 2)];
                     }
 
                     return self::hasil(
@@ -1350,8 +1351,10 @@ class LaporanRegistry
      */
     private static function piutangPerTanggal(string $tanggal): float
     {
+        $batasAkhir = Carbon::parse($tanggal)->endOfDay();
+
         $pinjamans = Pinjaman::whereNotNull('tanggal_pencairan')
-            ->whereDate('tanggal_pencairan', '<=', $tanggal)
+            ->where('tanggal_pencairan', '<=', $batasAkhir)
             ->pluck('nominal', 'id');
 
         if ($pinjamans->isEmpty()) {
@@ -1361,7 +1364,7 @@ class LaporanRegistry
         $ids = $pinjamans->keys();
         $lunas = fn ($q) => $q->where('status', 'lunas')
             ->where(fn ($qq) => $qq
-                ->whereDate('tanggal_konfirmasi_bayar', '<=', $tanggal)
+                ->where('tanggal_konfirmasi_bayar', '<=', $batasAkhir)
                 ->orWhereNull('tanggal_konfirmasi_bayar'));
 
         // 1 query agregat per tabel (ganti get()+each per baris)
@@ -1375,7 +1378,7 @@ class LaporanRegistry
             ->whereIn('pengajuan_percepatan.pinjaman_id', $ids)
             ->where(fn ($q) => $q->where('angsuran_percepatan.status', 'lunas')
                 ->where(fn ($qq) => $qq
-                    ->whereDate('angsuran_percepatan.tanggal_konfirmasi_bayar', '<=', $tanggal)
+                    ->where('angsuran_percepatan.tanggal_konfirmasi_bayar', '<=', $batasAkhir)
                     ->orWhereNull('angsuran_percepatan.tanggal_konfirmasi_bayar')))
             ->selectRaw('pengajuan_percepatan.pinjaman_id as pinjaman_id, SUM(angsuran_percepatan.nominal_pokok) as total')
             ->groupBy('pengajuan_percepatan.pinjaman_id')
@@ -1389,7 +1392,7 @@ class LaporanRegistry
         $dihapusbukukan = PengajuanPenghapusanPinjaman::whereIn('pinjaman_id', $ids)
             ->where('status', 'disetujui')
             ->whereNotNull('disetujui_pada')
-            ->whereDate('disetujui_pada', '<=', $tanggal)
+            ->where('disetujui_pada', '<=', $batasAkhir)
             ->selectRaw('pinjaman_id, SUM(sisa_pokok) as total')
             ->groupBy('pinjaman_id')
             ->pluck('total', 'pinjaman_id');
@@ -1426,13 +1429,13 @@ class LaporanRegistry
      */
     private static function hutangPengembalianResignPerTanggal(Carbon $cutoff): float
     {
-        $tgl = $cutoff->toDateString();
+        $batasAkhir = $cutoff->copy()->endOfDay();
 
         $rows = Anggota::whereIn('status', ['resign', 'resign_menunggu'])
             ->whereIn('status_pencairan_resign', ['menunggu', 'dicairkan'])
-            ->where(function ($q) use ($tgl) {
+            ->where(function ($q) use ($batasAkhir) {
                 $q->where('status_pencairan_resign', 'menunggu')
-                    ->orWhereDate('tanggal_pencairan_resign', '>', $tgl);
+                    ->orWhere('tanggal_pencairan_resign', '>', $batasAkhir);
             })
             ->get(['resigned_settlement_json']);
 
@@ -1455,16 +1458,16 @@ class LaporanRegistry
             return 0.0;
         }
 
-        $tgl = $cutoff->toDateString();
+        $batasAkhir = $cutoff->copy()->endOfDay();
 
         return round((float) (ShuDetail::query()
             ->join('shu_periode', 'shu_periode.id', '=', 'shu_detail.shu_periode_id')
             ->where('shu_periode.status', 'final')
             ->where('shu_periode.tahun_buku', '<', $cutoff->year)
             ->where('shu_detail.shu_bersih', '>', 0)
-            ->where(function ($q) use ($tgl, $cutoff) {
+            ->where(function ($q) use ($batasAkhir, $cutoff) {
                 $q->where('shu_detail.status_bayar', 'belum')
-                    ->orWhereDate('shu_detail.tanggal_penyaluran', '>', $tgl)
+                    ->orWhere('shu_detail.tanggal_penyaluran', '>', $batasAkhir)
                     ->orWhere(function ($qq) use ($cutoff) {
                         $qq->whereNull('shu_detail.tanggal_penyaluran')
                             ->where('shu_detail.dibayar_pada', '>', $cutoff);
@@ -1481,7 +1484,7 @@ class LaporanRegistry
         return (float) (DB::table('tabungan_transaksi')
             ->whereNull('dibatalkan_pada')
             ->whereNull('koreksi_dari_id')
-            ->whereDate('tanggal', '<=', $tanggal)
+            ->where('tanggal', '<=', Carbon::parse($tanggal)->endOfDay())
             ->selectRaw("COALESCE(SUM(CASE
                 WHEN jenis IN ('setor', 'bunga', 'koreksi_masuk') THEN nominal
                 ELSE -nominal
@@ -1568,8 +1571,10 @@ class LaporanRegistry
             ->where('jenis', 'bunga')
             ->whereNull('dibatalkan_pada')
             ->whereNull('koreksi_dari_id')
-            ->whereDate('tanggal', '>=', sprintf('%04d-01-01', $tahun))
-            ->whereDate('tanggal', '<=', sprintf('%04d-12-31', $tahun))
+            ->whereBetween('tanggal', [
+                Carbon::create($tahun, 1, 1)->startOfDay(),
+                Carbon::create($tahun, 12, 31)->endOfDay(),
+            ])
             ->get(['tanggal', 'nominal']);
         foreach ($bungaTabunganRows as $bt) {
             $beban['bunga_tabungan'] ??= $nol;
@@ -1619,13 +1624,12 @@ class LaporanRegistry
             ->whereBetween('disetujui_pada', [$awal, $akhir])
             ->sum('sisa_pokok');
 
-        $akhirTanggal = $cutoff ? $cutoff->toDateString() : sprintf('%04d-12-31', $tahun);
+        $akhirTanggal = $cutoff ? $cutoff->copy()->endOfDay() : Carbon::create($tahun, 12, 31)->endOfDay();
         $bebanBungaTabungan = (float) DB::table('tabungan_transaksi')
             ->where('jenis', 'bunga')
             ->whereNull('dibatalkan_pada')
             ->whereNull('koreksi_dari_id')
-            ->whereDate('tanggal', '>=', sprintf('%04d-01-01', $tahun))
-            ->whereDate('tanggal', '<=', $akhirTanggal)
+            ->whereBetween('tanggal', [Carbon::create($tahun, 1, 1)->startOfDay(), $akhirTanggal])
             ->sum('nominal');
 
         $totalBeban = $beban + $bebanPenghapusan + $bebanBungaTabungan;

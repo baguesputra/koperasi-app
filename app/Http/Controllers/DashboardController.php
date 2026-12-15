@@ -54,12 +54,16 @@ class DashboardController extends Controller
         $awalBulanIni = now()->startOfMonth()->startOfDay()->toDateTimeString();
         $akhirBulanIni = now()->endOfMonth()->endOfDay()->toDateTimeString();
 
-        // Outstanding: simpanan anggota aktif saja. Gross: akumulasi semua (indexed join).
-        $totalSimpananOutstanding = (float) Simpanan::whereIn('simpanan.jenis', ['pokok', 'wajib'])
-            ->join('anggota', 'simpanan.anggota_id', '=', 'anggota.id')
-            ->where('anggota.status', 'aktif')
-            ->sum('simpanan.jumlah');
-        $totalAkumulasiSimpanan = (float) Simpanan::whereIn('jenis', ['pokok', 'wajib'])->sum('jumlah');
+        // Outstanding: simpanan anggota aktif saja. Gross: akumulasi semua (1 query).
+        $simpananAgg = Simpanan::whereIn('simpanan.jenis', ['pokok', 'wajib'])
+            ->leftJoin('anggota', 'simpanan.anggota_id', '=', 'anggota.id')
+            ->selectRaw("
+                COALESCE(SUM(CASE WHEN anggota.status = 'aktif' THEN simpanan.jumlah ELSE 0 END), 0) as outstanding,
+                COALESCE(SUM(simpanan.jumlah), 0) as akumulasi
+            ")
+            ->first();
+        $totalSimpananOutstanding = (float) ($simpananAgg->outstanding ?? 0);
+        $totalAkumulasiSimpanan = (float) ($simpananAgg->akumulasi ?? 0);
 
         $saldoDanaPinjaman = $kas->saldo_pinjaman;
 

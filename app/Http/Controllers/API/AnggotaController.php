@@ -36,27 +36,31 @@ class AnggotaController extends Controller
     {
         $anggota = $this->anggotaOrFail($request);
 
-        $data = $anggota->pinjamanAktifList()->map(function ($p) {
-            $agg = $p->agregatJadwalAktif();
-            $terdekat = $p->angsuranBelumBayar()->orderBy('cicilan_ke')->first();
+        $data = $anggota->pinjaman()
+            ->where('status', 'aktif')
+            ->with(['angsuran', 'pengajuanPercepatan.angsuranBaru'])
+            ->get()
+            ->map(function ($p) {
+                $agg = $p->agregatJadwalAktif();
+                $terdekat = $p->angsuran->where('status', 'belum_bayar')->sortBy('cicilan_ke')->first();
 
-            return [
-                'id' => $p->id,
-                'nominal' => (float) $p->nominal,
-                'tenor_bulan' => $p->tenor_bulan,
-                'status' => $p->status,
-                'tanggal_pengajuan' => $p->tanggal_pengajuan?->format('Y-m-d'),
-                'tanggal_pencairan' => $p->tanggal_pencairan?->format('Y-m-d'),
-                'sisa_angsuran' => $agg['sisa'],
-                'total_angsuran' => $agg['total'],
-                'sisa_total_bayar' => $agg['sisa_bayar'],
-                'angsuran_berikutnya' => $terdekat ? [
-                    'cicilan_ke' => $terdekat->cicilan_ke,
-                    'total_bayar' => (float) $terdekat->total_bayar,
-                    'tanggal_jatuh_tempo' => $terdekat->tanggal_jatuh_tempo?->format('Y-m-d'),
-                ] : null,
-            ];
-        })->values();
+                return [
+                    'id' => $p->id,
+                    'nominal' => (float) $p->nominal,
+                    'tenor_bulan' => $p->tenor_bulan,
+                    'status' => $p->status,
+                    'tanggal_pengajuan' => $p->tanggal_pengajuan?->format('Y-m-d'),
+                    'tanggal_pencairan' => $p->tanggal_pencairan?->format('Y-m-d'),
+                    'sisa_angsuran' => $agg['sisa'],
+                    'total_angsuran' => $agg['total'],
+                    'sisa_total_bayar' => $agg['sisa_bayar'],
+                    'angsuran_berikutnya' => $terdekat ? [
+                        'cicilan_ke' => $terdekat->cicilan_ke,
+                        'total_bayar' => (float) $terdekat->total_bayar,
+                        'tanggal_jatuh_tempo' => $terdekat->tanggal_jatuh_tempo?->format('Y-m-d'),
+                    ] : null,
+                ];
+            })->values();
 
         return response()->json([
             'data' => $data,

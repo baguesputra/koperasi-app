@@ -44,9 +44,26 @@ class SettingTabungan extends Model
         return $this->belongsTo(User::class, 'updated_by');
     }
 
+    protected static function booted(): void
+    {
+        $clear = static function (): void {
+            if (app()->bound('request')) {
+                request()->attributes->remove('memo.setting_tabungan');
+            }
+        };
+
+        static::saved($clear);
+        static::deleted($clear);
+    }
+
     public static function current(): self
     {
-        return static::first() ?? static::create([
+        $req = app()->bound('request') ? request() : null;
+        if ($req && $req->attributes->has('memo.setting_tabungan')) {
+            return $req->attributes->get('memo.setting_tabungan');
+        }
+
+        $row = static::first() ?? static::create([
             'metode_bunga' => 'saldo_harian',
             'min_setor' => 50_000,
             'saldo_minimal' => 50_000,
@@ -57,5 +74,11 @@ class SettingTabungan extends Model
             'bank_tujuan_atas_nama' => 'Koperasi Karyawan Karya Mandiri',
             'buka_rekening_aktif' => true,
         ]);
+
+        if ($req) {
+            $req->attributes->set('memo.setting_tabungan', $row);
+        }
+
+        return $row;
     }
 }

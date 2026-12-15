@@ -18,7 +18,9 @@ class PinjamanRingkasResource extends JsonResource
     public function toArray(Request $request): array
     {
         $agg = $this->agregatJadwalAktif();
-        $terdekat = $this->angsuranBelumBayar()->orderBy('cicilan_ke')->first();
+        $terdekat = $this->relationLoaded('angsuran')
+            ? $this->angsuran->where('status', 'belum_bayar')->sortBy('cicilan_ke')->first()
+            : $this->angsuranBelumBayar()->orderBy('cicilan_ke')->first();
 
         return [
             'id' => $this->id,

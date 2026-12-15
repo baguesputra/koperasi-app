@@ -49,7 +49,23 @@ class PinjamanResource extends JsonResource
 
         $tglAnggota = $this->anggota?->tanggal_jadi_anggota ?? $this->anggota?->tanggal_mulai_kerja;
         $lamaKeanggotaanTahun = $tglAnggota ? round($tglAnggota->diffInDays(now()) / 365, 1) : 0.0;
-        $saldoBankSekarang = $sedangReview ? (float) (KasKoperasi::query()->value('saldo_bank') ?? 0) : null;
+        if ($sedangReview) {
+            if (! $request->attributes->has('pinjaman_resource.saldo_bank')) {
+                $request->attributes->set('pinjaman_resource.saldo_bank', (float) (KasKoperasi::query()->value('saldo_bank') ?? 0));
+            }
+            $saldoBankSekarang = (float) $request->attributes->get('pinjaman_resource.saldo_bank');
+        } else {
+            $saldoBankSekarang = null;
+        }
+
+        $limitTersedia = null;
+        if ($this->anggota && $sedangReview) {
+            $limitKey = "pinjaman_resource.limit_tersedia.{$this->anggota->id}";
+            if (! $request->attributes->has($limitKey)) {
+                $request->attributes->set($limitKey, (float) $eligibilitas->limitTersedia($this->anggota));
+            }
+            $limitTersedia = (float) $request->attributes->get($limitKey);
+        }
 
         return [
             'id' => $this->id,
@@ -80,7 +96,7 @@ class PinjamanResource extends JsonResource
             'tenor_disetujui_bendahara' => $this->tenor_disetujui_bendahara !== null ? (int) $this->tenor_disetujui_bendahara : null,
             'nominal_disetujui' => $this->nominal_disetujui !== null ? (float) $this->nominal_disetujui : null,
             'tenor_disetujui' => $this->tenor_disetujui !== null ? (int) $this->tenor_disetujui : null,
-            'limit_tersedia' => ($this->anggota && $sedangReview) ? (float) $eligibilitas->limitTersedia($this->anggota) : null,
+            'limit_tersedia' => $limitTersedia,
             'tenor_maksimal_diminta' => $eligibilitas->tenorMaksimal((float) ($this->nominal_diminta ?? $this->nominal)),
             'sudah_pakai_privilege_reloan' => (bool) ($this->sudah_pakai_privilege_reloan ?? false),
             'cair_oleh_bendahara' => (bool) $this->cair_oleh_bendahara,

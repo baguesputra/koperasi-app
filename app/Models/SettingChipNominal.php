@@ -40,9 +40,22 @@ class SettingChipNominal extends Model
     public static function dikelompokkan(): array
     {
         return Cache::remember('chip_nominal_semua', 3600, function () {
+            if (! Schema::hasTable('setting_chip_nominal')) {
+                return array_map(fn ($vals) => array_map('floatval', $vals), self::DEFAULT);
+            }
+
+            $grouped = static::orderBy('grup')
+                ->orderBy('urutan')
+                ->orderBy('nominal')
+                ->get(['grup', 'nominal'])
+                ->groupBy('grup');
+
             $hasil = [];
             foreach (array_keys(self::GRUP_LABEL) as $grup) {
-                $hasil[$grup] = self::untuk($grup);
+                $daftar = $grouped->get($grup);
+                $hasil[$grup] = ($daftar && $daftar->isNotEmpty())
+                    ? $daftar->pluck('nominal')->map(fn ($n) => (float) $n)->all()
+                    : array_map('floatval', self::DEFAULT[$grup] ?? []);
             }
 
             return $hasil;

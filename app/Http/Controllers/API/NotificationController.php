@@ -134,7 +134,7 @@ class NotificationController extends Controller
     private function sumberAudit(object $user): array
     {
         return AuditLog::where('user_id', $user->id)
-            ->latest('id')
+            ->latest('created_at')
             ->take(3)
             ->get(['aksi', 'keterangan', 'created_at'])
             ->map(fn ($a) => $this->kolomSumber('status_pengajuan', $this->judulAudit($a->aksi),
@@ -188,13 +188,20 @@ class NotificationController extends Controller
                 'pinjaman', $p->id, $p->updated_at?->format('Y-m-d H:i:s') ?? now()->format('Y-m-d H:i:s'));
         }
 
-        $terlambat = Angsuran::whereHas('pinjaman', fn ($q) => $q
-            ->where('anggota_id', $anggota->id)->where('status', 'aktif'))
-            ->where('status', 'belum_bayar')
-            ->whereDate('tanggal_jatuh_tempo', '<', now()->toDateString())
-            ->orderBy('tanggal_jatuh_tempo')
+        $terlambat = Angsuran::select([
+            'angsuran.id',
+            'angsuran.cicilan_ke',
+            'angsuran.total_bayar',
+            'angsuran.tanggal_jatuh_tempo',
+        ])
+            ->join('pinjaman', 'pinjaman.id', '=', 'angsuran.pinjaman_id')
+            ->where('pinjaman.anggota_id', $anggota->id)
+            ->where('pinjaman.status', 'aktif')
+            ->where('angsuran.status', 'belum_bayar')
+            ->where('angsuran.tanggal_jatuh_tempo', '<', now()->startOfDay())
+            ->orderBy('angsuran.tanggal_jatuh_tempo')
             ->take(5)
-            ->get(['id', 'cicilan_ke', 'total_bayar', 'tanggal_jatuh_tempo']);
+            ->get();
 
         foreach ($terlambat as $a) {
             $rows[] = $this->kolomSumber('jatuh_tempo', "Jatuh tempo angsuran ke-{$a->cicilan_ke}",

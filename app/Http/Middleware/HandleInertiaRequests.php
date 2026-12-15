@@ -5,7 +5,6 @@ namespace App\Http\Middleware;
 use App\Models\SettingChipNominal;
 use App\Services\Persetujuan\PersetujuanHubService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -76,11 +75,7 @@ class HandleInertiaRequests extends Middleware
                 'limitTerkirim' => fn () => $request->session()->get('limit_terkirim'),
                 'tabunganTerkirim' => fn () => $request->session()->get('tabungan_terkirim'),
             ],
-            'chipNominal' => fn () => Cache::remember(
-                'setting_chip_nominal_grouped',
-                3600,
-                fn () => SettingChipNominal::dikelompokkan()
-            ),
+            'chipNominal' => fn () => SettingChipNominal::dikelompokkan(),
             'notifications' => function () use ($user, $resolvePermissions) {
                 $permissions = $resolvePermissions();
                 if (! $user || ! $permissions) {

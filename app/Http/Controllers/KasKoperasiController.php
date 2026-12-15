@@ -183,14 +183,7 @@ class KasKoperasiController extends Controller
             }
         }
 
-        $saldoAwalKanal = [
-            'bank' => $periodeAwal ? $this->saldoKanal('bank', $periodeAwal, '<') : 0.0,
-            'kas_kecil' => $periodeAwal ? $this->saldoKanal('kas_kecil', $periodeAwal, '<') : 0.0,
-        ];
-        $saldoAkhirKanal = [
-            'bank' => $periodeAkhir ? $this->saldoKanal('bank', $periodeAkhir, '<=') : 0.0,
-            'kas_kecil' => $periodeAkhir ? $this->saldoKanal('kas_kecil', $periodeAkhir, '<=') : 0.0,
-        ];
+        [$saldoAwalKanal, $saldoAkhirKanal] = $this->saldoKanalRentang($periodeAwal, $periodeAkhir);
 
         $kanalSaldo = in_array($kanalFilter, ['bank', 'kas_kecil'], true) ? $kanalFilter : null;
         $saldoAwal = $kanalSaldo ? $saldoAwalKanal[$kanalSaldo] : array_sum($saldoAwalKanal);
@@ -201,11 +194,14 @@ class KasKoperasiController extends Controller
         if (! $adaFilterTransaksi && ! $riwayat->isEmpty()) {
             $halamanPertama = $riwayat->items()[0];
 
+            $tglStart = Carbon::parse($halamanPertama['tanggalIso'])->startOfDay();
+            $tglEnd = Carbon::parse($halamanPertama['tanggalIso'])->endOfDay();
+
             $sebelumHalaman = (clone $query)
-                ->where(function ($q) use ($halamanPertama) {
-                    $q->whereDate('tanggal', '<', $halamanPertama['tanggalIso'])
-                        ->orWhere(function ($q) use ($halamanPertama) {
-                            $q->whereDate('tanggal', $halamanPertama['tanggalIso'])
+                ->where(function ($q) use ($tglStart, $tglEnd, $halamanPertama) {
+                    $q->where('tanggal', '<', $tglStart)
+                        ->orWhere(function ($q) use ($tglStart, $tglEnd, $halamanPertama) {
+                            $q->whereBetween('tanggal', [$tglStart, $tglEnd])
                                 ->where('id', '<', $halamanPertama['id']);
                         });
                 })
@@ -292,16 +288,60 @@ class KasKoperasiController extends Controller
     }
 
     /**
-     * Saldo satu kanal fisik sampai batas tanggal (inklusif/eksklusif).
-     * Dihitung dari mutasi, bukan saldo_setelah historis.
+     * Hitung saldo awal & akhir kedua kanal fisik dalam 1 query agregat (ganti 4 scan).
+     *
+     * @return array{0: array{bank: float, kas_kecil: float}, 1: array{bank: float, kas_kecil: float}}
      */
-    private function saldoKanal(string $kanal, Carbon $batas, string $operator): float
+    private function saldoKanalRentang(?Carbon $periodeAwal, ?Carbon $periodeAkhir): array
     {
-        $query = JurnalKas::query()->where('tanggal', $operator, $batas->toDateTimeString());
+        $awal = ['bank' => 0.0, 'kas_kecil' => 0.0];
+        $akhir = ['bank' => 0.0, 'kas_kecil' => 0.0];
 
-        return (float) $this->denganFilterKanal($query, $kanal)
-            ->selectRaw("COALESCE(SUM(CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END), 0) as saldo")
-            ->value('saldo');
+        if (! $periodeAwal && ! $periodeAkhir) {
+            return [$awal, $akhir];
+        }
+
+        if ($periodeAkhir) {
+            $query = JurnalKas::query()->where('tanggal', '<=', $periodeAkhir->toDateTimeString());
+
+            if ($periodeAwal) {
+                $awalStr = $periodeAwal->toDateTimeString();
+                $row = $query->selectRaw("
+                    COALESCE(SUM(CASE WHEN tanggal < ? AND kantong != 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as awal_bank,
+                    COALESCE(SUM(CASE WHEN tanggal < ? AND kantong = 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as awal_kas_kecil,
+                    COALESCE(SUM(CASE WHEN kantong != 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as akhir_bank,
+                    COALESCE(SUM(CASE WHEN kantong = 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as akhir_kas_kecil
+                ", [$awalStr, $awalStr])->first();
+
+                $awal['bank'] = (float) ($row->awal_bank ?? 0);
+                $awal['kas_kecil'] = (float) ($row->awal_kas_kecil ?? 0);
+                $akhir['bank'] = (float) ($row->akhir_bank ?? 0);
+                $akhir['kas_kecil'] = (float) ($row->akhir_kas_kecil ?? 0);
+            } else {
+                $row = $query->selectRaw("
+                    COALESCE(SUM(CASE WHEN kantong != 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as akhir_bank,
+                    COALESCE(SUM(CASE WHEN kantong = 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as akhir_kas_kecil
+                ")->first();
+
+                $akhir['bank'] = (float) ($row->akhir_bank ?? 0);
+                $akhir['kas_kecil'] = (float) ($row->akhir_kas_kecil ?? 0);
+            }
+
+            return [$awal, $akhir];
+        }
+
+        $row = JurnalKas::query()
+            ->where('tanggal', '<', $periodeAwal->toDateTimeString())
+            ->selectRaw("
+                COALESCE(SUM(CASE WHEN kantong != 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as awal_bank,
+                COALESCE(SUM(CASE WHEN kantong = 'kas_kecil' THEN (CASE WHEN tipe = 'masuk' THEN jumlah ELSE -jumlah END) ELSE 0 END), 0) as awal_kas_kecil
+            ")
+            ->first();
+
+        $awal['bank'] = (float) ($row->awal_bank ?? 0);
+        $awal['kas_kecil'] = (float) ($row->awal_kas_kecil ?? 0);
+
+        return [$awal, $akhir];
     }
 
     /**

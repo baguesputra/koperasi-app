@@ -68,7 +68,7 @@ class PinjamanController extends Controller
         }
 
         if ($tab === 'riwayat') {
-            $query = Pinjaman::with(['anggota', 'pengaju', 'dicairkanOleh:id,name'])
+            $query = Pinjaman::with(['anggota', 'pengaju.roles', 'dicairkanOleh:id,name', 'dibatalkanOleh:id,name', 'angsuran', 'pengajuanPercepatan.angsuranBaru'])
                 ->latest('updated_at')
                 ->latest('id');
 
@@ -93,7 +93,7 @@ class PinjamanController extends Controller
             ]);
         }
 
-        $query = Pinjaman::with(['anggota', 'pengaju', 'dicairkanOleh:id,name'])
+        $query = Pinjaman::with(['anggota', 'pengaju.roles', 'dicairkanOleh:id,name', 'dibatalkanOleh:id,name', 'angsuran', 'pengajuanPercepatan.angsuranBaru'])
             ->where('status', self::TAHAP_STATUS[$tahap])
             ->orderByDesc('tanggal_pengajuan')
             ->orderByDesc('id');
@@ -203,7 +203,7 @@ class PinjamanController extends Controller
             return response()->json(['message' => $e->getMessage()], $this->kodeKesalahanStatus($e));
         }
 
-        $pinjaman->refresh()->loadMissing(['anggota', 'pengaju', 'dicairkanOleh:id,name']);
+        $pinjaman->refresh()->loadMissing(['anggota', 'pengaju.roles', 'dicairkanOleh:id,name', 'dibatalkanOleh:id,name', 'angsuran', 'pengajuanPercepatan.angsuranBaru']);
 
         return response()->json([
             'message' => $pesan,
@@ -298,7 +298,7 @@ class PinjamanController extends Controller
             return response()->json(['message' => $e->getMessage()], $this->kodeKesalahanStatus($e));
         }
 
-        $pinjaman->refresh()->loadMissing(['anggota', 'pengaju', 'dicairkanOleh:id,name']);
+        $pinjaman->refresh()->loadMissing(['anggota', 'pengaju.roles', 'dicairkanOleh:id,name', 'dibatalkanOleh:id,name', 'angsuran', 'pengajuanPercepatan.angsuranBaru']);
 
         return response()->json([
             'message' => $pesan,
