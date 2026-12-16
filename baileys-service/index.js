@@ -29,6 +29,7 @@ let reconnectTimer = null
 let reconnectDelayMs = 3000
 
 const JEDA_KIRIM_MS = Number(process.env.SEND_INTERVAL_MS || 2000)
+const MAX_QUEUE_SIZE = Math.max(1, Number(process.env.MAX_QUEUE_SIZE || 500))
 // ponytail: antrean in-memory, "terkirim" tercatat saat masuk antrean; kalau kehilangan
 // pesan saat restart/offline jadi masalah, pindah ke antrian persist (redis/db)
 const antrean = []
@@ -197,6 +198,7 @@ const server = http.createServer(async (req, res) => {
             const body = await bacaBody(req)
             if (!body.to || !body.message) return json(res, 422, { error: 'to & message wajib' })
             if (!connected || !sock) return json(res, 503, { error: 'WhatsApp belum terhubung' })
+            if (antrean.length >= MAX_QUEUE_SIZE) return json(res, 503, { error: 'Antrean WhatsApp penuh, coba lagi nanti' })
             antrean.push(() => sock.sendMessage(jid(body.to), { text: String(body.message) }))
             return json(res, 202, { ok: true, queued: true })
         }
@@ -206,6 +208,7 @@ const server = http.createServer(async (req, res) => {
             if (!body.to || !body.filename || !body.base64) return json(res, 422, { error: 'to, filename & base64 wajib' })
             if (String(body.base64).length > 15_000_000) return json(res, 413, { error: 'dokumen terlalu besar' })
             if (!connected || !sock) return json(res, 503, { error: 'WhatsApp belum terhubung' })
+            if (antrean.length >= MAX_QUEUE_SIZE) return json(res, 503, { error: 'Antrean WhatsApp penuh, coba lagi nanti' })
             const pesan = {
                 document: Buffer.from(String(body.base64), 'base64'),
                 fileName: String(body.filename),

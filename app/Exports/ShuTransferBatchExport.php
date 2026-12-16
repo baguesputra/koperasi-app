@@ -85,12 +85,12 @@ class ShuTransferBatchExport extends DefaultValueBinder implements FromArray, Sh
 
             $rows[] = [
                 $no++,
-                (string) ($item['no_karyawan'] ?? ''),
-                (string) ($item['nama'] ?? ''),
-                (string) ($item['cabang'] ?? '-'),
-                (string) ($item['rekening_bank'] ?? '-'),
-                $rekNomor,
-                (string) ($item['rekening_atas_nama'] ?? '-'),
+                ExcelSanitizer::teks($item['no_karyawan'] ?? null, preserveEmpty: true),
+                ExcelSanitizer::teks($item['nama'] ?? null, preserveEmpty: true),
+                ExcelSanitizer::teks($item['cabang'] ?? '-'),
+                ExcelSanitizer::teks($item['rekening_bank'] ?? '-'),
+                ExcelSanitizer::teks($rekNomor, preserveEmpty: true),
+                ExcelSanitizer::teks($item['rekening_atas_nama'] ?? '-'),
                 $nominal,
                 $statusLabel,
             ];

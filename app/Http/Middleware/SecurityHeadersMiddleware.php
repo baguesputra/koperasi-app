@@ -51,7 +51,7 @@ class SecurityHeadersMiddleware
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com{$localDev}",
             "font-src 'self' https://fonts.gstatic.com data:{$localDev}",
             "img-src 'self' data: blob: {$gateOrigin} https://*.appdutamall.com https://appdutamall.com https://*.govindogroup.com https://app.govindogroup.com{$localDev}",
-            "connect-src 'self' ws: wss: https: https://cloudflareinsights.com{$localDev}",
+            "connect-src 'self' {$gateOrigin} https://cloudflareinsights.com https://fonts.googleapis.com https://fonts.gstatic.com{$localDev}",
             "object-src 'none'",
             "base-uri 'self'",
             "form-action 'self' {$gateOrigin} https://gate.appdutamall.com",

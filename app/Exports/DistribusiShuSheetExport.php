@@ -13,7 +13,7 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 
-class DistribusiShuSheetExport implements Export, WithTitle, WithEvents, HasReferencesToOtherSheets
+class DistribusiShuSheetExport implements Export, HasReferencesToOtherSheets, WithEvents, WithTitle
 {
     public function __construct(private ShuPeriode $shu) {}
 
@@ -109,7 +109,7 @@ class DistribusiShuSheetExport implements Export, WithTitle, WithEvents, HasRefe
                     $sheet->setCellValue("A{$r}", $idx + 1);
                     $sheet->getStyle("A{$r}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
-                    $sheet->setCellValue("B{$r}", $d->anggota->nama ?? '');
+                    $sheet->setCellValue("B{$r}", ExcelSanitizer::teks($d->anggota->nama ?? '', preserveEmpty: true));
                     $sheet->getStyle("B{$r}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
 
                     $sheet->setCellValue("C{$r}", (float) $d->simp_wajib);
@@ -191,10 +191,10 @@ class DistribusiShuSheetExport implements Export, WithTitle, WithEvents, HasRefe
 
                 // Labels rekap bawah (merged 2 baris: rekapLabelRow : rekapLabelRow2)
                 $sheet->mergeCells("F{$rekapLabelRow}:F{$rekapLabelRow2}")->setCellValue("F{$rekapLabelRow}", "Jumlah Transaksi tahun {$tahun}");
-                $sheet->mergeCells("G{$rekapLabelRow}:G{$rekapLabelRow2}")->setCellValue("G{$rekapLabelRow}", "Jumlah Dana Modal Dibagi");
-                $sheet->mergeCells("H{$rekapLabelRow}:H{$rekapLabelRow2}")->setCellValue("H{$rekapLabelRow}", "Jumlah Dana Transaksi Dibagi");
-                $sheet->mergeCells("I{$rekapLabelRow}:I{$rekapLabelRow2}")->setCellValue("I{$rekapLabelRow}", "Jumlah Dana yang di bagi ");
-                $sheet->mergeCells("J{$rekapLabelRow}:J{$rekapLabelRow2}")->setCellValue("J{$rekapLabelRow}", "Sisa dana yg tidak di bagi");
+                $sheet->mergeCells("G{$rekapLabelRow}:G{$rekapLabelRow2}")->setCellValue("G{$rekapLabelRow}", 'Jumlah Dana Modal Dibagi');
+                $sheet->mergeCells("H{$rekapLabelRow}:H{$rekapLabelRow2}")->setCellValue("H{$rekapLabelRow}", 'Jumlah Dana Transaksi Dibagi');
+                $sheet->mergeCells("I{$rekapLabelRow}:I{$rekapLabelRow2}")->setCellValue("I{$rekapLabelRow}", 'Jumlah Dana yang di bagi ');
+                $sheet->mergeCells("J{$rekapLabelRow}:J{$rekapLabelRow2}")->setCellValue("J{$rekapLabelRow}", 'Sisa dana yg tidak di bagi');
 
                 foreach (['F', 'G', 'H', 'I', 'J'] as $col) {
                     $sheet->getStyle("{$col}{$rekapLabelRow}:{$col}{$rekapLabelRow2}")->getFont()->setBold(true);
@@ -209,4 +209,3 @@ class DistribusiShuSheetExport implements Export, WithTitle, WithEvents, HasRefe
         ];
     }
 }
-

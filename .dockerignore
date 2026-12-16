@@ -14,4 +14,14 @@ storage/*.key
 .env.*
 !.env.example
 *.log
+.opencode/
+.hallmark/
+baileys-service/node_modules/
+baileys-service/session/
+public/build/
+public/hot
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
 

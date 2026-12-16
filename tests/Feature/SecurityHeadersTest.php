@@ -92,4 +92,28 @@ class SecurityHeadersTest extends TestCase
         $authResponse->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
         $authResponse->assertSee('<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">', false);
     }
+
+    public function test_csp_connect_src_tidak_mengizinkan_wildcard_https_atau_wss_di_produksi(): void
+    {
+        $originalEnv = app()['env'];
+        app()['env'] = 'production';
+
+        try {
+            $csp = $this->get('/login')->headers->get('Content-Security-Policy');
+        } finally {
+            app()['env'] = $originalEnv;
+        }
+
+        $this->assertNotNull($csp);
+        preg_match('/connect-src\s+([^;]+)/', $csp, $m);
+        $connectSrc = $m[1] ?? '';
+
+        $tokens = preg_split('/\s+/', trim($connectSrc)) ?: [];
+
+        $this->assertContains("'self'", $tokens);
+        $this->assertContains('https://gate.appdutamall.com', $tokens);
+        $this->assertNotContains('https:', $tokens);
+        $this->assertNotContains('ws:', $tokens);
+        $this->assertNotContains('wss:', $tokens);
+    }
 }

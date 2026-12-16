@@ -10,6 +10,11 @@ class ArrayExport implements FromArray
 
     public function array(): array
     {
-        return $this->array;
+        return array_map(
+            static fn ($row) => is_array($row)
+                ? array_map([ExcelSanitizer::class, 'sel'], $row)
+                : ExcelSanitizer::sel($row),
+            $this->array
+        );
     }
 }
