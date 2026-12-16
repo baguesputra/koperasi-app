@@ -242,4 +242,71 @@ class SecurityPinTest extends TestCase
             'Unnecessary UPDATE users query ran when PIN hash was already HMAC and failed_attempts was 0.'
         );
     }
+
+    public function test_hmac_pin_valid_saat_app_key_dirotasi_melalui_previous_keys_dan_otomatis_rehash(): void
+    {
+        $oldKey = 'base64:'.base64_encode(random_bytes(32));
+        $newKey = 'base64:'.base64_encode(random_bytes(32));
+
+        config(['app.pin_pepper' => null, 'app.key' => $oldKey, 'app.previous_keys' => []]);
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('246810'),
+            'pin_failed_attempts' => 0,
+        ]);
+
+        config(['app.key' => $newKey, 'app.previous_keys' => [$oldKey]]);
+
+        $this->actingAs($user)
+            ->postJson(route('security.pin.verify-unlock'), ['pin' => '246810'])
+            ->assertOk()
+            ->assertJson(['status' => 'success']);
+
+        $user->refresh();
+        config(['app.previous_keys' => []]);
+
+        $this->assertTrue(app(PinSecurityService::class)->checkPin('246810', $user->pin));
+    }
+
+    public function test_hmac_pin_yang_dibuat_dengan_app_key_tetap_valid_setelah_pin_pepper_diaktifkan(): void
+    {
+        $appKey = 'base64:'.base64_encode(random_bytes(32));
+        $pepperBaru = 'pepper-produksi-tetap-2026';
+
+        config(['app.pin_pepper' => null, 'app.key' => $appKey, 'app.previous_keys' => []]);
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('135790'),
+            'pin_failed_attempts' => 0,
+        ]);
+
+        config(['app.pin_pepper' => $pepperBaru]);
+
+        $this->actingAs($user)
+            ->postJson(route('security.pin.verify-unlock'), ['pin' => '135790'])
+            ->assertOk()
+            ->assertJson(['status' => 'success']);
+
+        $user->refresh();
+        config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]);
+
+        $this->assertTrue(app(PinSecurityService::class)->checkPin('135790', $user->pin));
+    }
+
+    public function test_anomali_failed_attempts_penuh_tanpa_locked_until_tidak_terkunci_permanen(): void
+    {
+        $service = app(PinSecurityService::class);
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('123456'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS,
+            'pin_locked_until' => null,
+        ]);
+
+        $this->assertTrue($service->terkunci($user));
+        $this->assertNotNull($user->fresh()->pin_locked_until);
+
+        $this->travel(PinSecurityService::LOCKOUT_MINUTES + 1)->minutes();
+
+        $freshUser = $user->fresh();
+        $this->assertFalse($service->terkunci($freshUser));
+        $this->assertSame(0, $freshUser->fresh()->pin_failed_attempts);
+    }
 }
