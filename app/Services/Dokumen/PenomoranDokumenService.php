@@ -26,21 +26,35 @@ class PenomoranDokumenService
 
     private const ROMAWI = [1 => 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
-    public function berikutnya(string $jenis, Carbon $tanggal): string
+    private function lockOrCreateCounter(string $jenis, int $tahun): PenomoranDokumen
     {
-        return DB::transaction(function () use ($jenis, $tanggal) {
+        $counter = PenomoranDokumen::where('jenis', $jenis)
+            ->where('tahun', $tahun)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $counter) {
             PenomoranDokumen::insertOrIgnore([
                 'jenis' => $jenis,
-                'tahun' => $tanggal->year,
+                'tahun' => $tahun,
                 'terakhir' => 0,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
 
             $counter = PenomoranDokumen::where('jenis', $jenis)
-                ->where('tahun', $tanggal->year)
+                ->where('tahun', $tahun)
                 ->lockForUpdate()
                 ->firstOrFail();
+        }
+
+        return $counter;
+    }
+
+    public function berikutnya(string $jenis, Carbon $tanggal): string
+    {
+        return DB::transaction(function () use ($jenis, $tanggal) {
+            $counter = $this->lockOrCreateCounter($jenis, $tanggal->year);
 
             $counter->increment('terakhir');
 
@@ -51,29 +65,18 @@ class PenomoranDokumenService
                 self::ROMAWI[$tanggal->month],
                 $tanggal->year
             );
-        });
+        }, 3);
     }
 
     public function rekeningTabunganBerikutnya(Carbon $tanggal): string
     {
         return DB::transaction(function () use ($tanggal) {
-            PenomoranDokumen::insertOrIgnore([
-                'jenis' => self::JENIS_REKENING_TABUNGAN,
-                'tahun' => $tanggal->year,
-                'terakhir' => 0,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            $counter = PenomoranDokumen::where('jenis', self::JENIS_REKENING_TABUNGAN)
-                ->where('tahun', $tanggal->year)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $counter = $this->lockOrCreateCounter(self::JENIS_REKENING_TABUNGAN, $tanggal->year);
 
             $counter->increment('terakhir');
 
             return sprintf('TAB-%d-%04d', $tanggal->year, $counter->terakhir);
-        });
+        }, 3);
     }
 
     public function resetTahunan(string $jenis, int $tahun): void

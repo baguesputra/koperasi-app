@@ -508,18 +508,25 @@ class Anggota extends Model
         $prefix = "ANG-{$tahun}-";
 
         return DB::transaction(function () use ($tahun, $prefix) {
-            PenomoranDokumen::insertOrIgnore([
-                'jenis' => 'ANG',
-                'tahun' => $tahun,
-                'terakhir' => 0,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
             $counter = PenomoranDokumen::where('jenis', 'ANG')
                 ->where('tahun', $tahun)
                 ->lockForUpdate()
-                ->firstOrFail();
+                ->first();
+
+            if (! $counter) {
+                PenomoranDokumen::insertOrIgnore([
+                    'jenis' => 'ANG',
+                    'tahun' => $tahun,
+                    'terakhir' => 0,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                $counter = PenomoranDokumen::where('jenis', 'ANG')
+                    ->where('tahun', $tahun)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+            }
 
             $nomorTerakhir = self::where('no_anggota', 'like', "{$prefix}%")
                 ->orderByDesc('no_anggota')
@@ -533,6 +540,6 @@ class Anggota extends Model
             $counter->update(['terakhir' => $berikutnya]);
 
             return sprintf('ANG-%d-%04d', $tahun, $berikutnya);
-        });
+        }, 3);
     }
 }

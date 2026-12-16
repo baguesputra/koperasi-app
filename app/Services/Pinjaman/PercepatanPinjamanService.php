@@ -2,6 +2,7 @@
 
 namespace App\Services\Pinjaman;
 
+use App\Models\Anggota;
 use App\Models\Angsuran;
 use App\Models\AuditLog;
 use App\Models\PengajuanPercepatan;
@@ -28,65 +29,75 @@ class PercepatanPinjamanService
     public function ajukan(Pinjaman $pinjaman, string $tipe, ?int $tenorBaru, string $keterangan): PengajuanPercepatan
     {
         $pinjaman->loadMissing('anggota.user');
-        $adaPinjamanBerjalan = $pinjaman->anggota->pinjaman()
-            ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara'])
-            ->exists();
 
-        if ($adaPinjamanBerjalan) {
-            throw new RuntimeException('Pengajuan pinjaman sedang diproses.');
-        }
+        [$pengajuan, $pinjamanSegar, $mandiriBendahara] = DB::transaction(function () use ($pinjaman, $tipe, $tenorBaru, $keterangan) {
+            $anggotaLocked = Anggota::lockForUpdate()->findOrFail($pinjaman->anggota_id);
+            $pinjamanLocked = Pinjaman::with('anggota.user')->lockForUpdate()->findOrFail($pinjaman->id);
 
-        if ($pinjaman->status !== 'aktif') {
-            throw new RuntimeException('Hanya pinjaman aktif yang bisa diajukan perubahan.');
-        }
-        if ($pinjaman->sudah_pakai_percepatan) {
-            throw new RuntimeException('Pinjaman ini sudah pernah menggunakan hak perubahan tenor/pelunasan dipercepat.');
-        }
+            $adaPinjamanBerjalan = $anggotaLocked->pinjaman()
+                ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara'])
+                ->exists();
 
-        $adaPengajuanMenunggu = PengajuanPercepatan::where('pinjaman_id', $pinjaman->id)
-            ->whereIn('status', ['diajukan', 'approved_bendahara'])
-            ->exists();
-        if ($adaPengajuanMenunggu) {
-            throw new RuntimeException('Sudah ada pengajuan yang masih diproses untuk pinjaman ini.');
-        }
-
-        if ($tipe === 'perpanjang') {
-            $tenorMaksimal = $this->eligibilitas->tenorMaksimal((float) $pinjaman->nominal);
-            if (! $tenorMaksimal || $tenorBaru > $tenorMaksimal) {
-                throw new RuntimeException("Tenor maksimal untuk nominal pinjaman ini adalah {$tenorMaksimal} bulan.");
+            if ($adaPinjamanBerjalan) {
+                throw new RuntimeException('Pengajuan pinjaman sedang diproses.');
             }
-        }
 
-        $mandiriBendahara = $pinjaman->anggota?->user?->hasRole('bendahara')
-            && ! $pinjaman->anggota->user->hasRole('ketua_koperasi');
-        $statusAwal = $mandiriBendahara ? 'approved_bendahara' : 'diajukan';
+            if ($pinjamanLocked->status !== 'aktif') {
+                throw new RuntimeException('Hanya pinjaman aktif yang bisa diajukan perubahan.');
+            }
+            if ($pinjamanLocked->sudah_pakai_percepatan) {
+                throw new RuntimeException('Pinjaman ini sudah pernah menggunakan hak perubahan tenor/pelunasan dipercepat.');
+            }
 
-        $pengajuan = PengajuanPercepatan::create([
-            'pinjaman_id' => $pinjaman->id,
-            'tipe' => $tipe,
-            'tenor_lama' => $pinjaman->tenor_bulan,
-            'tenor_baru' => in_array($tipe, ['percepat', 'perpanjang']) ? $tenorBaru : null,
-            'keterangan' => $keterangan,
-            'status' => $statusAwal,
-            'catatan_bendahara' => $mandiriBendahara ? 'Diajukan mandiri oleh Bendahara' : null,
-            'tanggal_pengajuan' => now(),
-        ]);
+            $adaPengajuanMenunggu = PengajuanPercepatan::where('pinjaman_id', $pinjamanLocked->id)
+                ->whereIn('status', ['diajukan', 'approved_bendahara'])
+                ->exists();
+            if ($adaPengajuanMenunggu) {
+                throw new RuntimeException('Sudah ada pengajuan yang masih diproses untuk pinjaman ini.');
+            }
 
-        AuditLog::catat(
-            aksi: 'percepatan_diajukan',
-            keterangan: 'Pengajuan perubahan tenor '.self::labelTipe($tipe)." untuk pinjaman #{$pinjaman->id} ({$pinjaman->anggota->nama}) diajukan. Nominal pinjaman: ".WaPesan::rupiah($pinjaman->nominal)
-                .($mandiriBendahara ? ' (pengajuan mandiri Bendahara: langsung ke Ketua).' : ''),
-            dataLama: null,
-            dataBaru: [
-                'pengajuan_id' => $pengajuan->id,
-                'pinjaman_id' => $pinjaman->id,
+            if ($tipe === 'perpanjang') {
+                $tenorMaksimal = $this->eligibilitas->tenorMaksimal((float) $pinjamanLocked->nominal);
+                if (! $tenorMaksimal || $tenorBaru > $tenorMaksimal) {
+                    throw new RuntimeException("Tenor maksimal untuk nominal pinjaman ini adalah {$tenorMaksimal} bulan.");
+                }
+            }
+
+            $mandiriBendahara = $pinjamanLocked->anggota?->user?->hasRole('bendahara')
+                && ! $pinjamanLocked->anggota->user->hasRole('ketua_koperasi');
+            $statusAwal = $mandiriBendahara ? 'approved_bendahara' : 'diajukan';
+
+            $pengajuan = PengajuanPercepatan::create([
+                'pinjaman_id' => $pinjamanLocked->id,
                 'tipe' => $tipe,
-                'tenor_lama' => $pinjaman->tenor_bulan,
-                'tenor_baru' => $tenorBaru,
+                'tenor_lama' => $pinjamanLocked->tenor_bulan,
+                'tenor_baru' => in_array($tipe, ['percepat', 'perpanjang']) ? $tenorBaru : null,
                 'keterangan' => $keterangan,
                 'status' => $statusAwal,
-            ]
-        );
+                'catatan_bendahara' => $mandiriBendahara ? 'Diajukan mandiri oleh Bendahara' : null,
+                'tanggal_pengajuan' => now(),
+            ]);
+
+            AuditLog::catat(
+                aksi: 'percepatan_diajukan',
+                keterangan: 'Pengajuan perubahan tenor '.self::labelTipe($tipe)." untuk pinjaman #{$pinjamanLocked->id} ({$anggotaLocked->nama}) diajukan. Nominal pinjaman: ".WaPesan::rupiah($pinjamanLocked->nominal)
+                    .($mandiriBendahara ? ' (pengajuan mandiri Bendahara: langsung ke Ketua).' : ''),
+                dataLama: null,
+                dataBaru: [
+                    'pengajuan_id' => $pengajuan->id,
+                    'pinjaman_id' => $pinjamanLocked->id,
+                    'tipe' => $tipe,
+                    'tenor_lama' => $pinjamanLocked->tenor_bulan,
+                    'tenor_baru' => $tenorBaru,
+                    'keterangan' => $keterangan,
+                    'status' => $statusAwal,
+                ]
+            );
+
+            return [$pengajuan, $pinjamanLocked, $mandiriBendahara];
+        });
+
+        $pinjaman = $pinjamanSegar;
 
         $labelTipe = self::labelTipe($tipe);
         $perubahanTenor = $pengajuan->tenor_baru
@@ -312,22 +323,32 @@ class PercepatanPinjamanService
         string $expectedStatus = 'approved_bendahara',
     ): void {
         DB::transaction(function () use ($pengajuan, $catatanKetua, $bulanBerlaku, $catatanBendaharaOverride, $expectedStatus) {
+            // Urutan lock kanonik: Anggota -> Angsuran -> Pinjaman -> PengajuanPercepatan (anti AB-BA deadlock).
+            $anggotaId = Pinjaman::where('id', $pengajuan->pinjaman_id)->value('anggota_id');
+            if ($anggotaId) {
+                Anggota::lockForUpdate()->find($anggotaId);
+            }
+
+            $semuaBelumBayar = Angsuran::where('pinjaman_id', $pengajuan->pinjaman_id)
+                ->where('status', 'belum_bayar')
+                ->orderBy('cicilan_ke')
+                ->lockForUpdate()
+                ->get();
+
+            $pinjaman = Pinjaman::lockForUpdate()->findOrFail($pengajuan->pinjaman_id);
             $pengajuanLocked = PengajuanPercepatan::lockForUpdate()->findOrFail($pengajuan->id);
+
             if ($pengajuanLocked->status !== $expectedStatus) {
                 throw new RuntimeException('Status pengajuan perubahan tenor sudah berubah. Muat ulang halaman.');
             }
             $statusLama = $pengajuanLocked->status;
 
-            $pinjaman = Pinjaman::lockForUpdate()->findOrFail($pengajuanLocked->pinjaman_id);
             if ($pinjaman->status !== 'aktif') {
                 throw new RuntimeException('Hanya pinjaman aktif yang dapat menerapkan perubahan jadwal.');
             }
-
-            $semuaBelumBayar = $pinjaman->angsuran()
-                ->where('status', 'belum_bayar')
-                ->orderBy('cicilan_ke')
-                ->lockForUpdate()
-                ->get();
+            if ($pinjaman->sudah_pakai_percepatan) {
+                throw new RuntimeException('Pinjaman ini sudah pernah menggunakan hak perubahan tenor/pelunasan dipercepat.');
+            }
 
             // Lunas Total SELALU ganti semua sisa cicilan (tidak ada pengecualian bulan berjalan)
             if ($pengajuanLocked->tipe === 'lunas_total') {
@@ -345,6 +366,9 @@ class PercepatanPinjamanService
             }
 
             $sisaPokok = (float) $angsuranDigantikan->sum('nominal_pokok');
+            if ($angsuranDigantikan->isEmpty() || $sisaPokok <= 0) {
+                throw new RuntimeException('Tidak ada sisa cicilan pokok yang dapat diubah jadwalnya.');
+            }
 
             if ($angsuranDigantikan->isNotEmpty()) {
                 Angsuran::whereIn('id', $angsuranDigantikan->pluck('id'))

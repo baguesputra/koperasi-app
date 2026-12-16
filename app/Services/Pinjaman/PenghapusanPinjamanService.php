@@ -424,12 +424,19 @@ class PenghapusanPinjamanService
         User $aktor,
         string $statusSebelum = 'diajukan',
     ): PengajuanPenghapusanPinjaman {
+        // Urutan lock kanonik: Anggota -> Angsuran -> Pinjaman (anti AB-BA deadlock dengan angsuran/resign).
+        $anggota = Anggota::lockForUpdate()->findOrFail($locked->anggota_id);
+
+        Angsuran::where('pinjaman_id', $locked->pinjaman_id)
+            ->where('status', 'belum_bayar')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
         $pinjaman = Pinjaman::lockForUpdate()->findOrFail($locked->pinjaman_id);
         if ($pinjaman->status !== 'aktif') {
             throw new RuntimeException("Pinjaman #{$pinjaman->id} sudah tidak berstatus Aktif (status saat ini: {$pinjaman->status}).");
         }
-
-        $anggota = Anggota::lockForUpdate()->findOrFail($locked->anggota_id);
 
         // Hitung ulang sisa pokok aktual saat finalisasi agar selalu akurat 100% terhadap Neraca
         $rincianAktual = $this->hitungRincianPinjaman($pinjaman);

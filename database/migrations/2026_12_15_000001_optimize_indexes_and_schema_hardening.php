@@ -37,6 +37,28 @@ return new class extends Migration
         $this->addIndexIfMissing('pengajuan_penghapusan_pinjaman', ['status', 'created_at'], 'idx_ppp_status_created');
         $this->dropIndexIfExists('pengajuan_penghapusan_pinjaman', 'pengajuan_penghapusan_pinjaman_status_index', 'idx_ppp_status_created');
 
+        DB::table('users')->where('gate_id', '')->update(['gate_id' => null]);
+
+        $dupGateIds = DB::table('users')
+            ->select('gate_id')
+            ->whereNotNull('gate_id')
+            ->groupBy('gate_id')
+            ->havingRaw('COUNT(*) > 1')
+            ->pluck('gate_id');
+
+        foreach ($dupGateIds as $dupGateId) {
+            $keepId = DB::table('users')
+                ->where('gate_id', $dupGateId)
+                ->orderByRaw("CASE WHEN status = 'aktif' THEN 0 ELSE 1 END")
+                ->orderBy('id')
+                ->value('id');
+
+            DB::table('users')
+                ->where('gate_id', $dupGateId)
+                ->where('id', '!=', $keepId)
+                ->update(['gate_id' => null]);
+        }
+
         $this->addIndexIfMissing('users', 'gate_id', 'users_gate_id_unique', true);
 
         $this->addIndexIfMissing('shu_detail', ['shu_periode_id', 'status_bayar', 'pilihan_anggota'], 'idx_shu_detail_periode_bayar_pilihan');

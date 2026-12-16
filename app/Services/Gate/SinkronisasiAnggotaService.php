@@ -385,11 +385,24 @@ class SinkronisasiAnggotaService
             $noHp = $this->normalisasiHp($baris['whatsapp_number'] ?? null);
             $aktifGate = array_key_exists('is_active', $baris) ? (bool) $baris['is_active'] : null;
 
+            $existingGateId = trim((string) ($user->gate_id ?? '')) ?: null;
+            $incomingGateId = trim((string) ($baris['id'] ?? '')) ?: null;
+            $gateId = $existingGateId;
+
+            if ($gateId === null && $incomingGateId !== null) {
+                $dipakaiUserLain = User::where('gate_id', $incomingGateId)
+                    ->where('id', '!=', $user->id)
+                    ->exists();
+                if (! $dipakaiUserLain) {
+                    $gateId = $incomingGateId;
+                }
+            }
+
             $user->update([
-                'gate_id' => $user->gate_id ?? ($baris['id'] ?? null),
+                'gate_id' => $gateId,
                 'no_karyawan' => $user->no_karyawan ?: (trim((string) ($baris['nik'] ?? '')) ?: null),
                 'name' => trim((string) ($baris['name'] ?? '')) ?: $user->name,
-                'status' => $aktifGate === false ? 'nonaktif' : $user->status,
+                'status' => $aktifGate === false ? 'nonaktif' : ($user->status ?? 'aktif'),
             ]);
 
             $anggota = $user->anggota;
