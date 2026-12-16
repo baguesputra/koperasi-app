@@ -46,12 +46,11 @@ class ShuController extends Controller
         ]);
 
         if ($user->hasPin()) {
-            $pinCheck = app(PinSecurityService::class)->verify($user, (string) $request->pin, $request);
+            $pinService = app(PinSecurityService::class);
+            $pinCheck = $pinService->verify($user, (string) $request->pin, $request);
             if (! $pinCheck['valid']) {
-                if ($pinCheck['locked_out']) {
-                    return redirect()->route('login')->withErrors([
-                        'pin' => $pinCheck['message'],
-                    ]);
+                if ($pinCheck['session_terminated'] ?? false) {
+                    return $pinService->redirectSetelahSesiDitutup($pinCheck['message']);
                 }
 
                 return back()->withErrors([

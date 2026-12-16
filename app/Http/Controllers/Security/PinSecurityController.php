@@ -82,10 +82,22 @@ class PinSecurityController extends Controller
         }
 
         if ($result['locked_out']) {
+            $sessionTerminated = (bool) ($result['session_terminated'] ?? false);
+
+            if ($sessionTerminated && $request->hasSession()) {
+                if (config('auth.mode') === 'sso') {
+                    $request->session()->flash('error', $result['message']);
+                    $request->session()->flash('title', 'Sesi Ditutup Demi Keamanan');
+                } else {
+                    $request->session()->flash('pin_error', $result['message']);
+                }
+            }
+
             return response()->json([
                 'status' => 'locked_out',
                 'message' => $result['message'],
-                'redirect' => route('login'),
+                'session_terminated' => $sessionTerminated,
+                'redirect' => $sessionTerminated ? $this->pinService->tujuanRedirectLockout() : null,
             ], 423);
         }
 

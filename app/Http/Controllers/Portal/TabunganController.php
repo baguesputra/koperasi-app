@@ -12,7 +12,6 @@ use App\Services\Tabungan\TabunganRekeningService;
 use App\Services\Tabungan\TabunganTransaksiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -272,8 +271,8 @@ class TabunganController extends Controller
         if ($user->hasPin()) {
             $hasilPin = $this->pinSecurity->verify($user, (string) $data['pin'], $request);
             if (! $hasilPin['valid']) {
-                if ($hasilPin['locked_out'] && ! Auth::check()) {
-                    return redirect()->route('login')->withErrors(['pin' => $hasilPin['message']]);
+                if ($hasilPin['session_terminated'] ?? false) {
+                    return $this->pinSecurity->redirectSetelahSesiDitutup($hasilPin['message']);
                 }
 
                 return back()->withErrors(['pin' => $hasilPin['message']]);

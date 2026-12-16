@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\Wa\WaPesan;
 use App\Services\Wa\WaService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -167,16 +168,19 @@ class PinSecurityService
      * If failed >= MAX_ATTEMPTS, triggers security alert & session termination.
      * Lockout 15 menit per akun (bertahan walau sesi dibuat ulang).
      *
-     * @return array{valid: bool, remaining: int, locked_out: bool, message: string}
+     * @return array{valid: bool, remaining: int, locked_out: bool, session_terminated: bool, message: string}
      */
     public function verify(User $user, string $pin, Request $request): array
     {
         if ($this->terkunci($user)) {
+            $menit = $this->sisaMenitKunci($user);
+
             return [
                 'valid' => false,
                 'remaining' => 0,
                 'locked_out' => true,
-                'message' => 'PIN dikunci 15 menit karena terlalu banyak salah. Hubungi Sekretaris bila lupa.',
+                'session_terminated' => false,
+                'message' => "PIN dikunci {$menit} menit lagi karena terlalu banyak percobaan salah. Hubungi Sekretaris bila lupa.",
             ];
         }
 
@@ -185,6 +189,7 @@ class PinSecurityService
                 'valid' => false,
                 'remaining' => 0,
                 'locked_out' => false,
+                'session_terminated' => false,
                 'message' => 'PIN belum diatur. Silakan atur PIN terlebih dahulu.',
             ];
         }
@@ -206,6 +211,7 @@ class PinSecurityService
                 'valid' => true,
                 'remaining' => self::MAX_ATTEMPTS,
                 'locked_out' => false,
+                'session_terminated' => false,
                 'message' => 'PIN valid.',
             ];
         }
@@ -214,12 +220,14 @@ class PinSecurityService
 
         if ($attempts >= self::MAX_ATTEMPTS) {
             $this->handleFailedThreshold($user, $request);
+            $sessionTerminated = $request->hasSession() && ! Auth::guard('web')->check();
 
             return [
                 'valid' => false,
                 'remaining' => 0,
                 'locked_out' => true,
-                'message' => 'PIN salah 3 kali. Sesi Anda telah ditutup demi keamanan.',
+                'session_terminated' => $sessionTerminated,
+                'message' => 'PIN salah 3 kali. Sesi Anda telah ditutup demi keamanan dan PIN dikunci 15 menit.',
             ];
         }
 
@@ -229,8 +237,46 @@ class PinSecurityService
             'valid' => false,
             'remaining' => $remaining,
             'locked_out' => false,
+            'session_terminated' => false,
             'message' => "PIN salah. Sisa kesempatan: {$remaining} kali.",
         ];
+    }
+
+    /**
+     * Tujuan redirect saat sesi web diputus paksa akibat 3x salah PIN.
+     * Mode SSO menghindari /login agar tidak auto-login kembali via GATE -> /dashboard.
+     */
+    public function tujuanRedirectLockout(): string
+    {
+        return config('auth.mode') === 'sso'
+            ? route('sso.gagal')
+            : route('login');
+    }
+
+    public function redirectSetelahSesiDitutup(string $pesan): RedirectResponse
+    {
+        if (config('auth.mode') === 'sso') {
+            return redirect()->route('sso.gagal')
+                ->with('error', $pesan)
+                ->with('title', 'Sesi Ditutup Demi Keamanan');
+        }
+
+        return redirect()->route('login')->withErrors([
+            'pin' => $pesan,
+        ]);
+    }
+
+    private function sisaMenitKunci(User $user): int
+    {
+        $raw = $user->getAttributes();
+        $sampai = $raw['pin_locked_until'] ?? null;
+        if (! $sampai) {
+            return self::LOCKOUT_MINUTES;
+        }
+
+        $dt = $sampai instanceof \DateTimeInterface ? $sampai : now()->parse($sampai);
+
+        return max(1, (int) ceil(max(1, now()->diffInSeconds($dt, false)) / 60));
     }
 
     /**

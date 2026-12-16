@@ -503,6 +503,7 @@ Route::get('/logout', function (Request $request) {
 // SSO gagal - accessible without auth, does NOT redirect to SSO
 Route::get('/auth/sso/gagal', function () {
     return Inertia::render('Auth/SsoGagal', [
+        'title' => session('title'),
         'error' => session('error'),
         'ssoLogoutUrl' => config('services.gate.base_url', 'https://gate.appdutamall.com').'/dashboard',
     ]);

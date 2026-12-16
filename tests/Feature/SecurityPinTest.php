@@ -309,4 +309,145 @@ class SecurityPinTest extends TestCase
         $this->assertFalse($service->terkunci($freshUser));
         $this->assertSame(0, $freshUser->fresh()->pin_failed_attempts);
     }
+
+    public function test_confirm_password_saat_sudah_terkunci_tidak_redirect_ke_login_atau_dashboard(): void
+    {
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('123456'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS,
+            'pin_locked_until' => now()->addMinutes(10),
+        ]);
+
+        $response = $this->actingAs($user)
+            ->from('/confirm-password')
+            ->post('/confirm-password', ['pin' => '123456']);
+
+        $this->assertAuthenticatedAs($user);
+        $response->assertRedirect('/confirm-password');
+        $response->assertSessionHasErrors('pin');
+    }
+
+    public function test_confirm_password_salah_ketiga_di_mode_sso_redirect_ke_sso_gagal_bukan_login(): void
+    {
+        config(['auth.mode' => 'sso']);
+
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('123456'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS - 1,
+            'pin_locked_until' => null,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->from('/confirm-password')
+            ->post('/confirm-password', ['pin' => '999999']);
+
+        $this->assertGuest();
+        $response->assertRedirect(route('sso.gagal'));
+        $response->assertSessionHas('error');
+        $response->assertSessionHas('title', 'Sesi Ditutup Demi Keamanan');
+    }
+
+    public function test_portal_pinjaman_saat_sudah_terkunci_tetap_tampilkan_error_bukan_redirect_dashboard(): void
+    {
+        $this->seed();
+        $anggota = $this->buatAnggota('KRY-888002');
+        $anggota->user->update([
+            'pin' => PinSecurityService::hashPin('888999'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS,
+            'pin_locked_until' => now()->addMinutes(10),
+        ]);
+
+        $response = $this->actingAs($anggota->user)
+            ->from('/portal/pinjaman/ajukan')
+            ->post(route('portal.pinjaman.store'), [
+                'nominal' => 1_000_000,
+                'tenor_bulan' => 3,
+                'keperluan' => 'Kebutuhan mendesak',
+                'rekening_mode' => 'baru',
+                'nama_bank' => 'BCA',
+                'no_rekening' => '1234567890',
+                'atas_nama' => $anggota->nama,
+                'persetujuan' => true,
+                'pin' => '888999',
+            ]);
+
+        $this->assertAuthenticatedAs($anggota->user);
+        $response->assertRedirect('/portal/pinjaman/ajukan');
+        $response->assertSessionHasErrors('pin');
+        $this->assertDatabaseMissing('pinjaman', ['anggota_id' => $anggota->id]);
+    }
+
+    public function test_portal_pinjaman_salah_ketiga_di_mode_sso_redirect_ke_sso_gagal(): void
+    {
+        config(['auth.mode' => 'sso']);
+        $this->seed();
+        $anggota = $this->buatAnggota('KRY-888003');
+        $anggota->user->update([
+            'pin' => PinSecurityService::hashPin('888999'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS - 1,
+            'pin_locked_until' => null,
+        ]);
+
+        $response = $this->actingAs($anggota->user)
+            ->from('/portal/pinjaman/ajukan')
+            ->post(route('portal.pinjaman.store'), [
+                'nominal' => 1_000_000,
+                'tenor_bulan' => 3,
+                'keperluan' => 'Kebutuhan mendesak',
+                'rekening_mode' => 'baru',
+                'nama_bank' => 'BCA',
+                'no_rekening' => '1234567890',
+                'atas_nama' => $anggota->nama,
+                'persetujuan' => true,
+                'pin' => '000000',
+            ]);
+
+        $this->assertGuest();
+        $response->assertRedirect(route('sso.gagal'));
+        $response->assertSessionHas('error');
+        $this->assertDatabaseMissing('pinjaman', ['anggota_id' => $anggota->id]);
+    }
+
+    public function test_verify_unlock_saat_sudah_terkunci_kembalikan_423_tanpa_redirect(): void
+    {
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('123456'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS,
+            'pin_locked_until' => now()->addMinutes(10),
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson(route('security.pin.verify-unlock'), ['pin' => '123456']);
+
+        $response->assertStatus(423)
+            ->assertJson([
+                'status' => 'locked_out',
+                'session_terminated' => false,
+                'redirect' => null,
+            ]);
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_verify_unlock_salah_ketiga_di_mode_sso_kembalikan_redirect_sso_gagal(): void
+    {
+        config(['auth.mode' => 'sso']);
+
+        $user = User::factory()->create([
+            'pin' => PinSecurityService::hashPin('123456'),
+            'pin_failed_attempts' => PinSecurityService::MAX_ATTEMPTS - 1,
+            'pin_locked_until' => null,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson(route('security.pin.verify-unlock'), ['pin' => '999999']);
+
+        $response->assertStatus(423)
+            ->assertJson([
+                'status' => 'locked_out',
+                'session_terminated' => true,
+                'redirect' => route('sso.gagal'),
+            ]);
+        $this->assertGuest();
+        $response->assertSessionHas('error');
+    }
 }

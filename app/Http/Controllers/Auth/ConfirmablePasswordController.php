@@ -48,10 +48,8 @@ class ConfirmablePasswordController extends Controller
         $pinCheck = $this->pinService->verify($user, (string) $request->pin, $request);
 
         if (! $pinCheck['valid']) {
-            if ($pinCheck['locked_out']) {
-                return redirect()->route('login')->withErrors([
-                    'pin' => $pinCheck['message'],
-                ]);
+            if ($pinCheck['session_terminated'] ?? false) {
+                return $this->pinService->redirectSetelahSesiDitutup($pinCheck['message']);
             }
 
             throw ValidationException::withMessages([

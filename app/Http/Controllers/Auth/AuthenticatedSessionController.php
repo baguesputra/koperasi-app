@@ -21,6 +21,7 @@ class AuthenticatedSessionController extends Controller
     {
         return Inertia::render('Auth/Login', [
             'status' => session('status'),
+            'pinError' => session('pin_error'),
         ]);
     }
 
