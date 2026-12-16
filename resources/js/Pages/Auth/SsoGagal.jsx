@@ -2,19 +2,20 @@ import { Head, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, RefreshCw, AlertCircle } from 'lucide-react';
 
-export default function SsoGagal({ error }) {
+export default function SsoGagal({ title, error }) {
     const { props } = usePage();
     const ssoLogoutUrl = props.ssoLogoutUrl ?? 'https://gate.appdutamall.com/dashboard';
+    const heading = title || 'Login SSO Gagal';
     const [isMounted, setIsMounted] = useState(false);
 
     useEffect(() => {
-        document.title = 'Login SSO Gagal - Koperasi App';
+        document.title = `${heading} - Koperasi App`;
         setIsMounted(true);
-    }, []);
+    }, [heading]);
 
     return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
-            <Head title="Login SSO Gagal" />
+            <Head title={heading} />
 
             <div className="w-full max-w-md text-center">
                 <div className="mb-6">
@@ -32,7 +33,7 @@ export default function SsoGagal({ error }) {
                     </div>
 
                     <h2 className="text-lg font-semibold text-slate-800 mb-3">
-                        Login SSO Gagal
+                        {heading}
                     </h2>
 
                     <p className="text-slate-500 mb-5">

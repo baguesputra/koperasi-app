@@ -60,11 +60,20 @@ export default function ScreenLockModal() {
             setPin('');
 
             if (res?.status === 423) {
-                setIsLockedOut(true);
-                setError(res.data?.message || 'Percobaan habis. Sesi ditutup demi keamanan.');
-                window.setTimeout(() => {
-                    window.location.href = route('login');
-                }, 1800);
+                setRemaining(0);
+                setError(res.data?.message || 'PIN sedang dikunci sementara demi keamanan.');
+
+                if (res.data?.redirect) {
+                    setIsLockedOut(true);
+                    try {
+                        sessionStorage.setItem('screen_locked', '0');
+                    } catch {
+                        // abaikan storage error
+                    }
+                    window.setTimeout(() => {
+                        window.location.href = res.data.redirect;
+                    }, 1800);
+                }
             } else if (res?.status === 422) {
                 const sisa = res.data?.remaining ?? (remaining !== null ? remaining - 1 : 2);
                 setRemaining(sisa);
@@ -222,7 +231,7 @@ export default function ScreenLockModal() {
                                     <div
                                         role="alert"
                                         className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                                            isLockedOut || remaining === 1
+                                            isLockedOut || remaining === 0 || remaining === 1
                                                 ? 'text-rose-600'
                                                 : 'text-amber-700'
                                         }`}

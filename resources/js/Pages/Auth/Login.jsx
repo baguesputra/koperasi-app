@@ -5,12 +5,13 @@ import { Head, useForm } from '@inertiajs/react';
 import { route } from 'ziggy-js';
 import { Lock, User } from 'lucide-react';
 
-export default function Login({ status }) {
+export default function Login({ status, pinError }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         no_karyawan: '',
         password: '',
         remember: false,
     });
+    const lockoutMessage = errors.pin || pinError;
 
     const submit = (e) => {
         e.preventDefault();
@@ -60,6 +61,12 @@ export default function Login({ status }) {
                     {status && (
                         <div className="mb-6 text-sm font-medium text-brand-green-dark bg-brand-green-light border border-brand-green/20 rounded-xl px-4 py-3">
                             {status}
+                        </div>
+                    )}
+
+                    {lockoutMessage && (
+                        <div role="alert" className="mb-6 text-sm font-medium text-rose-100 bg-rose-500/20 border border-rose-400/40 rounded-xl px-4 py-3">
+                            {lockoutMessage}
                         </div>
                     )}
 

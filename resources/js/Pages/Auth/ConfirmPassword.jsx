@@ -10,9 +10,6 @@ export default function ConfirmPassword() {
     const { props } = usePage();
     const user = props.auth?.user;
     const serverPinError = props.errors?.pin ?? '';
-    const csrfToken = typeof document !== 'undefined'
-        ? document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
-        : null;
 
     const [pin, setPin] = useState('');
     const [processing, setProcessing] = useState(false);
@@ -225,17 +222,18 @@ export default function ConfirmPassword() {
                             </div>
                         </div>
 
-                        <form method="POST" action={route('logout')} className="mt-5 pt-4 border-t border-slate-100 w-full flex items-center justify-between text-xs">
-                            <input type="hidden" name="_token" value={csrfToken ?? ''} />
+                        <div className="mt-5 pt-4 border-t border-slate-100 w-full flex items-center justify-between text-xs">
                             <span className="text-slate-500">Bukan akun Anda?</span>
                             <button
-                                type="submit"
-                                className="inline-flex items-center gap-1.5 font-semibold text-rose-600 hover:text-rose-700 transition-colors py-1 px-2.5 rounded-lg hover:bg-rose-50 cursor-pointer"
+                                type="button"
+                                onClick={() => router.post(route('logout'))}
+                                disabled={processing}
+                                className="inline-flex items-center gap-1.5 font-semibold text-rose-600 hover:text-rose-700 transition-colors py-1 px-2.5 rounded-lg hover:bg-rose-50 cursor-pointer disabled:opacity-50"
                             >
                                 <LogOut size={13} />
                                 Keluar
                             </button>
-                        </form>
+                        </div>
                     </div>
                 </div>
             </div>
