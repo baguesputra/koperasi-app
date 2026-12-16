@@ -217,7 +217,7 @@ class MobileParityApiTest extends TestCase
         $this->headerToken($tokP2)
             ->postJson("/api/v1/pengurus/penghapusan-pinjaman/{$id}/approve", ['catatan' => 'Setuju P2'])
             ->assertOk();
-        $this->assertNotEquals('disetujui', $pinjaman->fresh()->pengajuanPenghapusanAktif?->status ?? '');
+        $this->assertNotSame('disetujui', $pinjaman->fresh()->pengajuanPenghapusan()->find($id)?->status);
         $this->assertSame('aktif', $pinjaman->fresh()->status);
 
         // Anti-double approve oleh Pengawas 2.

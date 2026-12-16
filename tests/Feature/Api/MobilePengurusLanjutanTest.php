@@ -53,7 +53,7 @@ class MobilePengurusLanjutanTest extends TestCase
             'tanggal_pencairan' => now()->subMonth()->format('Y-m-d'),
         ], $override));
 
-        $jatuhTempo = $mulaiJatuhTempo ? $mulaiJatuhTempo->copy() : now()->subMonth();
+        $jatuhTempo = $mulaiJatuhTempo ? $mulaiJatuhTempo->copy() : now()->subMonthNoOverflow();
         foreach (range(1, 4) as $ke) {
             $pinjaman->angsuran()->create([
                 'cicilan_ke' => $ke,

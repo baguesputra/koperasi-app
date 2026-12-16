@@ -323,7 +323,7 @@ class GelombangSatuHardeningTest extends TestCase
                 'sisa_pokok' => 500_000,
                 'sisa_bunga' => 10_000,
                 'sisa_total_tagihan' => 510_000,
-                'status' => 'menunggu_pengawas',
+                'status' => 'diajukan',
             ]);
         }
 
