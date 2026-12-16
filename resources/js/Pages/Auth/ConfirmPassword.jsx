@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Head, useForm, usePage } from '@inertiajs/react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { route } from 'ziggy-js';
 import { ShieldCheck, LogOut, Lock, RefreshCw } from 'lucide-react';
 import FotoAnggota from '@/Components/ui/FotoAnggota';
@@ -9,76 +9,86 @@ import AdaptivePinKeypad from '@/Components/security/AdaptivePinKeypad';
 export default function ConfirmPassword() {
     const { props } = usePage();
     const user = props.auth?.user;
+    const serverPinError = props.errors?.pin ?? '';
     const csrfToken = typeof document !== 'undefined'
         ? document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
         : null;
 
     const [pin, setPin] = useState('');
+    const [processing, setProcessing] = useState(false);
+    const [pinError, setPinError] = useState(serverPinError);
     const [shake, setShake] = useState(false);
 
-    const { setData, post, processing, errors, clearErrors } = useForm({
-        pin: '',
-    });
+    const pinRef = useRef('');
+    const submittingRef = useRef(false);
 
     useEffect(() => {
-        if (errors.pin) {
+        if (serverPinError) {
+            setPinError(serverPinError);
             setShake(true);
             const t = window.setTimeout(() => setShake(false), 420);
+            pinRef.current = '';
             setPin('');
-            setData('pin', '');
             return () => window.clearTimeout(t);
         }
-    }, [errors.pin]);
+    }, [serverPinError]);
 
     const submitPin = useCallback((pinToSubmit) => {
-        if (processing || pinToSubmit.length !== 6) return;
-        setData('pin', pinToSubmit);
-        post(route('password.confirm'), {
-            data: { pin: pinToSubmit },
-            preserveScroll: true,
-            onError: () => {
-                setPin('');
-                setData('pin', '');
+        if (submittingRef.current || pinToSubmit.length !== 6) return;
+        submittingRef.current = true;
+        setProcessing(true);
+        setPinError('');
+
+        router.post(
+            route('password.confirm'),
+            { pin: pinToSubmit },
+            {
+                preserveScroll: true,
+                onError: (errs) => {
+                    pinRef.current = '';
+                    setPin('');
+                    setPinError(errs.pin ?? 'PIN tidak sesuai.');
+                    setShake(true);
+                    window.setTimeout(() => setShake(false), 420);
+                },
+                onFinish: () => {
+                    submittingRef.current = false;
+                    setProcessing(false);
+                },
             },
-        });
-    }, [processing, post, setData]);
+        );
+    }, []);
 
     const handleDigitPress = useCallback((digit) => {
-        if (processing) return;
-        clearErrors();
-        setPin((prev) => {
-            if (prev.length >= 6) return prev;
-            const nextVal = prev + digit;
-            setData('pin', nextVal);
-            if (nextVal.length === 6) {
-                submitPin(nextVal);
-            }
-            return nextVal;
-        });
-    }, [processing, clearErrors, setData, submitPin]);
+        if (submittingRef.current || pinRef.current.length >= 6) return;
+        setPinError('');
+        const nextVal = pinRef.current + digit;
+        pinRef.current = nextVal;
+        setPin(nextVal);
+        if (nextVal.length === 6) {
+            submitPin(nextVal);
+        }
+    }, [submitPin]);
 
     const handleBackspace = useCallback(() => {
-        if (processing) return;
-        clearErrors();
-        setPin((prev) => {
-            const nextVal = prev.slice(0, -1);
-            setData('pin', nextVal);
-            return nextVal;
-        });
-    }, [processing, clearErrors, setData]);
+        if (submittingRef.current) return;
+        setPinError('');
+        pinRef.current = pinRef.current.slice(0, -1);
+        setPin(pinRef.current);
+    }, []);
 
     const handleClear = useCallback(() => {
-        if (processing) return;
-        clearErrors();
+        if (submittingRef.current) return;
+        setPinError('');
+        pinRef.current = '';
         setPin('');
-        setData('pin', '');
-    }, [processing, clearErrors, setData]);
+    }, []);
 
     useEffect(() => {
         if (processing) return undefined;
 
         const handleKeyDown = (e) => {
-            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
             if (e.key >= '0' && e.key <= '9') {
@@ -178,7 +188,7 @@ export default function ConfirmPassword() {
                                     value={pin}
                                     variant="boxes"
                                     size="lg"
-                                    invalid={Boolean(errors.pin)}
+                                    invalid={Boolean(pinError)}
                                     disabled={processing}
                                     readOnlyKeyboard
                                     ariaLabel="Masukkan 6 digit PIN untuk membuka area sensitif"
@@ -191,10 +201,10 @@ export default function ConfirmPassword() {
                                         <RefreshCw size={13} className="animate-spin text-[#0F1E36]" />
                                         Memverifikasi PIN...
                                     </div>
-                                ) : errors.pin ? (
+                                ) : pinError ? (
                                     <div role="alert" className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
                                         <Lock size={13} className="shrink-0" />
-                                        <span>{errors.pin}</span>
+                                        <span>{pinError}</span>
                                     </div>
                                 ) : (
                                     <p className="text-xs text-slate-500">

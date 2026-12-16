@@ -66,6 +66,7 @@ export default function AdaptivePinKeypad({
                                 type="button"
                                 tabIndex={tabIdx}
                                 disabled={disabled}
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => onDigit(String(digit))}
                                 className="h-12 rounded-2xl bg-slate-50/55 hover:bg-slate-100/90 active:bg-slate-200/80 active:scale-[0.94] text-[#0F1E36] text-xl font-medium tabular-nums border border-transparent hover:border-slate-200/75 flex items-center justify-center transition-all duration-150 ease-out disabled:opacity-40 cursor-pointer"
                             >
@@ -76,6 +77,7 @@ export default function AdaptivePinKeypad({
                             type="button"
                             tabIndex={tabIdx}
                             disabled={disabled || !hasValue}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={onClear}
                             className="h-12 rounded-2xl bg-transparent hover:bg-slate-100/80 active:scale-[0.95] text-xs font-semibold text-slate-500 hover:text-[#0F1E36] flex items-center justify-center transition-all duration-150 ease-out disabled:opacity-35 cursor-pointer"
                         >
@@ -85,6 +87,7 @@ export default function AdaptivePinKeypad({
                             type="button"
                             tabIndex={tabIdx}
                             disabled={disabled}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => onDigit('0')}
                             className="h-12 rounded-2xl bg-slate-50/55 hover:bg-slate-100/90 active:bg-slate-200/80 active:scale-[0.94] text-[#0F1E36] text-xl font-medium tabular-nums border border-transparent hover:border-slate-200/75 flex items-center justify-center transition-all duration-150 ease-out disabled:opacity-40 cursor-pointer"
                         >
@@ -94,6 +97,7 @@ export default function AdaptivePinKeypad({
                             type="button"
                             tabIndex={tabIdx}
                             disabled={disabled || !hasValue}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={onBackspace}
                             aria-label="Hapus satu angka"
                             className="h-12 rounded-2xl bg-transparent hover:bg-slate-100/80 active:scale-[0.95] text-slate-600 hover:text-[#0F1E36] flex items-center justify-center transition-all duration-150 ease-out disabled:opacity-35 cursor-pointer"

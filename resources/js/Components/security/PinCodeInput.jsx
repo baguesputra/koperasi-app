@@ -18,6 +18,18 @@ const DOT_SIZE_MAP = {
     lg: 'w-3.5 h-3.5',
 };
 
+const NAV_KEYS_BLOCKED = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+
+function syncCaretToEnd(el) {
+    if (!el) return;
+    try {
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+    } catch {
+        // Abaikan jika tipe input atau browser menolak setSelectionRange
+    }
+}
+
 export default function PinCodeInput({
     id,
     value = '',
@@ -44,6 +56,7 @@ export default function PinCodeInput({
         if (!autoFocus || readOnlyKeyboard || disabled) return undefined;
         const timer = window.setTimeout(() => {
             resolvedRef.current?.focus({ preventScroll: true });
+            syncCaretToEnd(resolvedRef.current);
         }, 60);
         return () => window.clearTimeout(timer);
     }, [autoFocus, readOnlyKeyboard, disabled, resolvedRef]);
@@ -76,6 +89,7 @@ export default function PinCodeInput({
             onClick={() => {
                 if (!readOnlyKeyboard && !disabled) {
                     resolvedRef.current?.focus();
+                    syncCaretToEnd(resolvedRef.current);
                 }
             }}
         >
@@ -83,10 +97,16 @@ export default function PinCodeInput({
                 <input
                     ref={resolvedRef}
                     id={id}
-                    type="password"
+                    type="text"
                     inputMode="numeric"
                     pattern="[0-9]*"
-                    autoComplete="one-time-code"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
                     maxLength={6}
                     value={normalized}
                     disabled={disabled}
@@ -94,8 +114,21 @@ export default function PinCodeInput({
                     aria-invalid={invalid ? 'true' : undefined}
                     data-tour={dataTour}
                     data-autofocus={dataAutofocus}
-                    onFocus={() => setFocused(true)}
+                    style={{ WebkitTextSecurity: 'disc' }}
+                    onFocus={(e) => {
+                        setFocused(true);
+                        syncCaretToEnd(e.currentTarget);
+                    }}
                     onBlur={() => setFocused(false)}
+                    onClick={(e) => syncCaretToEnd(e.currentTarget)}
+                    onSelect={(e) => syncCaretToEnd(e.currentTarget)}
+                    onKeyUp={(e) => syncCaretToEnd(e.currentTarget)}
+                    onKeyDown={(e) => {
+                        if (NAV_KEYS_BLOCKED.has(e.key)) {
+                            e.preventDefault();
+                            syncCaretToEnd(e.currentTarget);
+                        }
+                    }}
                     onChange={handleInputChange}
                     className="absolute inset-0 w-full h-full opacity-0 cursor-text disabled:cursor-not-allowed z-10"
                 />

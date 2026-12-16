@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { ShieldCheck, Lock, AlertCircle, RefreshCw, CheckCircle2, Check } from 'lucide-react';
@@ -19,8 +19,17 @@ export default function PinSetupModal() {
     const [error, setError] = useState('');
     const [shake, setShake] = useState(false);
 
+    const stepRef = useRef(1);
+    const pinRef = useRef('');
+    const confirmPinRef = useRef('');
+    const submittingRef = useRef(false);
+
     useEffect(() => {
         if (mustSetupPin) {
+            stepRef.current = 1;
+            pinRef.current = '';
+            confirmPinRef.current = '';
+            submittingRef.current = false;
             setStep(1);
             setPin('');
             setConfirmPin('');
@@ -30,7 +39,8 @@ export default function PinSetupModal() {
     }, [mustSetupPin]);
 
     const submitNewPin = useCallback(async (newPin, confirmed) => {
-        if (loading || isSuccess) return;
+        if (submittingRef.current || isSuccess) return;
+        submittingRef.current = true;
         setLoading(true);
         setError('');
 
@@ -62,82 +72,99 @@ export default function PinSetupModal() {
                 err.response?.data?.message ||
                 'Gagal menyimpan PIN. Silakan coba lagi.';
             setError(msg);
+            stepRef.current = 1;
+            pinRef.current = '';
+            confirmPinRef.current = '';
             setStep(1);
             setPin('');
             setConfirmPin('');
         } finally {
+            submittingRef.current = false;
             setLoading(false);
         }
-    }, [loading, isSuccess, user]);
+    }, [isSuccess, user]);
 
     const handleDigitPress = useCallback((digit) => {
-        if (loading || isSuccess) return;
+        if (submittingRef.current || isSuccess) return;
 
         setError('');
 
-        if (step === 1) {
-            if (pin.length >= 6) return;
-            const nextVal = pin + digit;
+        if (stepRef.current === 1) {
+            if (pinRef.current.length >= 6) return;
+            const nextVal = pinRef.current + digit;
             if (nextVal.length === 6) {
                 if (/^(\d)\1{5}$/.test(nextVal)) {
                     setShake(true);
                     window.setTimeout(() => setShake(false), 420);
                     setError('PIN terlalu lemah (hindari 6 angka yang sama).');
+                    pinRef.current = '';
                     setPin('');
                     return;
                 }
 
+                pinRef.current = nextVal;
+                stepRef.current = 2;
                 setPin(nextVal);
                 setStep(2);
                 setError('');
             } else {
+                pinRef.current = nextVal;
                 setPin(nextVal);
             }
         } else {
-            if (confirmPin.length >= 6) return;
-            const nextVal = confirmPin + digit;
+            if (confirmPinRef.current.length >= 6) return;
+            const nextVal = confirmPinRef.current + digit;
             if (nextVal.length === 6) {
-                if (nextVal !== pin) {
+                if (nextVal !== pinRef.current) {
                     setShake(true);
                     window.setTimeout(() => setShake(false), 420);
                     setError('PIN konfirmasi tidak cocok. Silakan ulangi.');
+                    confirmPinRef.current = '';
                     setConfirmPin('');
                     return;
                 }
+                confirmPinRef.current = nextVal;
                 setConfirmPin(nextVal);
-                submitNewPin(pin, nextVal);
+                submitNewPin(pinRef.current, nextVal);
             } else {
+                confirmPinRef.current = nextVal;
                 setConfirmPin(nextVal);
             }
         }
-    }, [loading, isSuccess, step, pin, confirmPin, submitNewPin]);
+    }, [isSuccess, submitNewPin]);
 
     const handleBackspace = useCallback(() => {
-        if (loading || isSuccess) return;
+        if (submittingRef.current || isSuccess) return;
 
-        if (step === 1) {
-            setPin((prev) => prev.slice(0, -1));
-        } else if (confirmPin.length > 0) {
-            setConfirmPin((prev) => prev.slice(0, -1));
+        if (stepRef.current === 1) {
+            pinRef.current = pinRef.current.slice(0, -1);
+            setPin(pinRef.current);
+        } else if (confirmPinRef.current.length > 0) {
+            confirmPinRef.current = confirmPinRef.current.slice(0, -1);
+            setConfirmPin(confirmPinRef.current);
         } else {
+            stepRef.current = 1;
             setStep(1);
         }
         setError('');
-    }, [loading, isSuccess, step, confirmPin]);
+    }, [isSuccess]);
 
     const handleReset = useCallback(() => {
-        if (loading || isSuccess) return;
+        if (submittingRef.current || isSuccess) return;
+        stepRef.current = 1;
+        pinRef.current = '';
+        confirmPinRef.current = '';
         setStep(1);
         setPin('');
         setConfirmPin('');
         setError('');
-    }, [loading, isSuccess]);
+    }, [isSuccess]);
 
     useEffect(() => {
         if (!mustSetupPin || loading || isSuccess) return undefined;
 
         const handleKeyDown = (e) => {
-            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
             if (e.key >= '0' && e.key <= '9') {

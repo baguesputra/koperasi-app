@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { usePage, router } from '@inertiajs/react';
 import axios from 'axios';
 import { Lock, LogOut, ShieldAlert, RefreshCw } from 'lucide-react';
@@ -19,8 +19,13 @@ export default function ScreenLockModal() {
     const [isLockedOut, setIsLockedOut] = useState(false);
     const [shake, setShake] = useState(false);
 
+    const pinRef = useRef('');
+    const submittingRef = useRef(false);
+
     useEffect(() => {
         if (isScreenLocked) {
+            pinRef.current = '';
+            submittingRef.current = false;
             setPin('');
             setError('');
             setRemaining(null);
@@ -29,8 +34,9 @@ export default function ScreenLockModal() {
     }, [isScreenLocked]);
 
     const submitPin = useCallback(async (pinToVerify) => {
-        if (loading || isLockedOut || pinToVerify.length !== 6) return;
+        if (submittingRef.current || isLockedOut || pinToVerify.length !== 6) return;
 
+        submittingRef.current = true;
         setLoading(true);
         setError('');
 
@@ -40,6 +46,7 @@ export default function ScreenLockModal() {
             });
 
             if (res.data?.status === 'success') {
+                pinRef.current = '';
                 setPin('');
                 setError('');
                 setRemaining(null);
@@ -49,6 +56,8 @@ export default function ScreenLockModal() {
             const res = err.response;
             setShake(true);
             window.setTimeout(() => setShake(false), 420);
+            pinRef.current = '';
+            setPin('');
 
             if (res?.status === 423) {
                 setIsLockedOut(true);
@@ -60,46 +69,45 @@ export default function ScreenLockModal() {
                 const sisa = res.data?.remaining ?? (remaining !== null ? remaining - 1 : 2);
                 setRemaining(sisa);
                 setError(res.data?.message || `PIN salah. Sisa kesempatan: ${sisa} kali.`);
-                setPin('');
             } else {
                 setError('Gagal memverifikasi PIN. Silakan coba lagi.');
-                setPin('');
             }
         } finally {
+            submittingRef.current = false;
             setLoading(false);
         }
-    }, [loading, isLockedOut, remaining, unlockScreen]);
+    }, [isLockedOut, remaining, unlockScreen]);
 
     const handleDigitPress = useCallback((digit) => {
-        if (loading || isLockedOut) return;
+        if (submittingRef.current || isLockedOut || pinRef.current.length >= 6) return;
         setError('');
-        setPin((prev) => {
-            if (prev.length >= 6) return prev;
-            const nextVal = prev + digit;
-            if (nextVal.length === 6) {
-                submitPin(nextVal);
-            }
-            return nextVal;
-        });
-    }, [loading, isLockedOut, submitPin]);
+        const nextVal = pinRef.current + digit;
+        pinRef.current = nextVal;
+        setPin(nextVal);
+        if (nextVal.length === 6) {
+            submitPin(nextVal);
+        }
+    }, [isLockedOut, submitPin]);
 
     const handleBackspace = useCallback(() => {
-        if (loading || isLockedOut) return;
-        setPin((prev) => prev.slice(0, -1));
+        if (submittingRef.current || isLockedOut) return;
+        pinRef.current = pinRef.current.slice(0, -1);
+        setPin(pinRef.current);
         setError('');
-    }, [loading, isLockedOut]);
+    }, [isLockedOut]);
 
     const handleClear = useCallback(() => {
-        if (loading || isLockedOut) return;
+        if (submittingRef.current || isLockedOut) return;
+        pinRef.current = '';
         setPin('');
         setError('');
-    }, [loading, isLockedOut]);
+    }, [isLockedOut]);
 
     useEffect(() => {
         if (!isScreenLocked || !user?.has_pin || isLockedOut || loading) return undefined;
 
         const handleKeyDown = (e) => {
-            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
 
             if (e.key >= '0' && e.key <= '9') {
                 e.preventDefault();
