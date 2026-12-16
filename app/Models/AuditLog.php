@@ -63,22 +63,25 @@ class AuditLog extends Model
         string $keterangan,
         $dataLama = null,
         $dataBaru = null,
-        ?int $userId = null
+        ?int $userId = null,
+        bool $tanpaAktor = false,
     ): ?self {
         $ip = null;
         $ua = null;
 
-        try {
-            if (app()->bound('request')) {
-                $req = request();
-                $ip = $req?->ip();
-                $ua = $req?->userAgent() ? mb_substr($req->userAgent(), 0, 500) : null;
+        if (! $tanpaAktor) {
+            try {
+                if (app()->bound('request')) {
+                    $req = request();
+                    $ip = $req?->ip();
+                    $ua = $req?->userAgent() ? mb_substr($req->userAgent(), 0, 500) : null;
+                }
+            } catch (\Throwable) {
+                // Diluar HTTP context (misal CLI/Queue)
             }
-        } catch (\Throwable) {
-            // Diluar HTTP context (misal CLI/Queue)
         }
 
-        $userIdFinal = $userId ?? Auth::id();
+        $userIdFinal = $tanpaAktor ? null : ($userId ?? Auth::id());
         $aksi = mb_substr($aksi, 0, 255);
         $keterangan = mb_substr($keterangan, 0, 65000);
 

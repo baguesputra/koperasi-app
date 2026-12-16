@@ -50,7 +50,24 @@ return [
     |
     */
 
-    'expiration' => (($exp = env('SANCTUM_EXPIRATION')) === null || $exp === '') ? 43200 : max(1, (int) $exp),
+    'expiration' => (static function (): ?int {
+        $raw = env('SANCTUM_EXPIRATION');
+        if ($raw === null || $raw === '') {
+            return 43200;
+        }
+        if (is_bool($raw)) {
+            return $raw ? 43200 : null;
+        }
+        $normalized = strtolower(trim((string) $raw));
+        if (in_array($normalized, ['0', 'false', 'null', 'none', 'never'], true)) {
+            return null;
+        }
+        if (ctype_digit($normalized) && (int) $normalized > 0) {
+            return (int) $normalized;
+        }
+
+        return 43200;
+    })(),
 
     /*
     |--------------------------------------------------------------------------

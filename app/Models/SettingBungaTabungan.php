@@ -33,8 +33,13 @@ class SettingBungaTabungan extends Model
     protected static function booted(): void
     {
         $clear = static function (): void {
-            if (app()->bound('request')) {
-                request()->attributes->remove('memo.setting_bunga_tabungan_aktif');
+            if (! app()->runningInConsole() && app()->bound('request')) {
+                $attrs = request()->attributes;
+                foreach (array_keys($attrs->all()) as $k) {
+                    if (str_starts_with($k, 'memo.setting_bunga_tabungan_aktif')) {
+                        $attrs->remove($k);
+                    }
+                }
             }
         };
 
@@ -54,9 +59,10 @@ class SettingBungaTabungan extends Model
 
     public static function persentaseAktif(?CarbonInterface $tanggal = null): float
     {
-        $req = ($tanggal === null && app()->bound('request')) ? request() : null;
-        if ($req && $req->attributes->has('memo.setting_bunga_tabungan_aktif')) {
-            return (float) $req->attributes->get('memo.setting_bunga_tabungan_aktif');
+        $req = ($tanggal === null && ! app()->runningInConsole() && app()->bound('request')) ? request() : null;
+        $memoKey = 'memo.setting_bunga_tabungan_aktif.'.now()->toDateString();
+        if ($req && $req->attributes->has($memoKey)) {
+            return (float) $req->attributes->get($memoKey);
         }
 
         $tarif = static::tarifAktifPada($tanggal);
@@ -69,7 +75,7 @@ class SettingBungaTabungan extends Model
         }
 
         if ($req) {
-            $req->attributes->set('memo.setting_bunga_tabungan_aktif', $nilai);
+            $req->attributes->set($memoKey, $nilai);
         }
 
         return $nilai;

@@ -454,7 +454,8 @@ class ShuService
                 aksi: 'shu_default_cairkan_diterapkan',
                 keterangan: "Penyaluran default Cairkan diterapkan otomatis untuk {$jumlah} anggota pada SHU {$periode->tahun_buku}.",
                 dataBaru: ['shu_periode_id' => $periode->id, 'jumlah' => $jumlah, 'paksa' => $paksa],
-                userId: $userId ?? auth()->id() ?? 1,
+                userId: $userId,
+                tanpaAktor: ! $paksa && $userId === null,
             );
         }
 

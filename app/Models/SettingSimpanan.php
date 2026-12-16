@@ -18,7 +18,7 @@ class SettingSimpanan extends Model
     protected static function booted(): void
     {
         $clear = static function (): void {
-            if (app()->bound('request')) {
+            if (! app()->runningInConsole() && app()->bound('request')) {
                 request()->attributes->remove('memo.setting_simpanan');
             }
         };
@@ -32,7 +32,7 @@ class SettingSimpanan extends Model
      */
     public static function semuaTarif(): array
     {
-        $req = app()->bound('request') ? request() : null;
+        $req = (! app()->runningInConsole() && app()->bound('request')) ? request() : null;
         if ($req && $req->attributes->has('memo.setting_simpanan')) {
             return $req->attributes->get('memo.setting_simpanan');
         }

@@ -98,7 +98,10 @@ class DashboardController extends Controller
             adaLimitDiproses: $pengajuanLimitBerjalan !== null,
         );
         $limitMaksimal = $this->eligibilitas->limitMaksimal($anggota);
-        $request->attributes->set("pinjaman_resource.limit_tersedia.{$anggota->id}", (float) $cek['limit_tersedia']);
+        $limitTersediaResource = $aggAktif === null
+            ? $limitMaksimal
+            : max(0.0, $limitMaksimal - ((int) $aggAktif['sisa_total'] * (float) $aggAktif['cicilan_pokok_weighted_avg']));
+        $request->attributes->set("pinjaman_resource.limit_tersedia.{$anggota->id}", $limitTersediaResource);
 
         $resignMenunggu = null;
         if ($anggota->status === 'resign_menunggu') {
@@ -116,9 +119,10 @@ class DashboardController extends Controller
             ? collect()
             : PengajuanPercepatan::whereIn('pinjaman_id', $pinjamanAktif->pluck('id'))
                 ->whereIn('status', ['diajukan', 'approved_bendahara'])
-                ->with('pinjaman:id,nominal,tenor_bulan')
+                ->with('pinjaman:id,anggota_id,nominal,tenor_bulan')
                 ->orderBy('tanggal_pengajuan')
-                ->get();
+                ->get()
+                ->each(fn (PengajuanPercepatan $pp) => $pp->pinjaman?->setRelation('anggota', $anggota));
 
         $pengajuanDitolak = $anggota->pinjaman()->with($relasiPinjamanResource)
             ->where('status', 'ditolak')
