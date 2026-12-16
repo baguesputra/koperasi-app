@@ -23,6 +23,10 @@ export default defineConfig({
         react(),
         VitePWA({
             registerType: 'autoUpdate',
+            injectRegister: false,
+            outDir: 'public',
+            buildBase: '/',
+            scope: '/',
             includeAssets: ['favicon.ico', 'favicon_custom.ico', 'images/logo-192.png', 'images/logo-512.png'],
             manifest: {
                 name: 'Koperasi App',
@@ -51,15 +55,24 @@ export default defineConfig({
                 ],
             },
             workbox: {
-                globPatterns: ['**/*.{css,html,ico,png,svg,woff2}', '**/app-*.js', '**/vendor-*.js'],
+                globDirectory: 'public',
+                globPatterns: [
+                    'build/assets/*.css',
+                    'build/assets/app-*.js',
+                    'build/assets/vendor-*.js',
+                    'images/logo-*.png',
+                    'favicon.ico',
+                    'favicon_custom.ico',
+                ],
+                dontCacheBustURLsMatching: /^build\/assets\//,
+                skipWaiting: true,
+                clientsClaim: true,
+                cleanupOutdatedCaches: true,
                 navigateFallback: null,
                 navigateFallbackDenylist: [/^\/auth\/sso/, /^\/api\//],
-                additionalManifestEntries: [
-                    { url: '/', revision: null },
-                ],
                 runtimeCaching: [
                     {
-                        urlPattern: /^https?.*\.(?:js|css|png|jpg|jpeg|svg|woff2?)$/,
+                        urlPattern: /^https?.*\/(?:build\/assets|images)\/.*\.(?:js|css|png|jpg|jpeg|svg|woff2?)$/,
                         handler: 'CacheFirst',
                         options: {
                             cacheName: 'static-assets',
