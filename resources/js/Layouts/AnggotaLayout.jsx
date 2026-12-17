@@ -1,9 +1,10 @@
 import { Link, usePage } from '@inertiajs/react';
-import { useState, useRef, useEffect } from 'react';
+import { Suspense, lazy, useState, useRef, useEffect } from 'react';
 import { User, LogOut, ChevronDown, Home, History, Plus, Info, ShieldCheck } from 'lucide-react';
-import Panduan from '@/Pages/Portal/Panduan';
 import MobileHeader from '@/Components/ui/MobileHeader';
 import SecurityGuard from '@/Components/security/SecurityGuard';
+
+const Panduan = lazy(() => import('@/Pages/Portal/Panduan'));
 
 export default function AnggotaLayout({
     children,
@@ -60,6 +61,8 @@ export default function AnggotaLayout({
         return (
             <Link
                 href={href}
+                prefetch
+                cacheFor="30s"
                 aria-current={active ? 'page' : undefined}
                 className="shell-tab"
             >
@@ -80,7 +83,7 @@ export default function AnggotaLayout({
             >
                 <div className="shell-nav__inner">
                     <div className="shell-brand-wrap">
-                        <Link href={route('portal.dashboard')} className="shell-brand" aria-label="Beranda Portal Koperasi">
+                        <Link href={route('portal.dashboard')} prefetch cacheFor="30s" className="shell-brand" aria-label="Beranda Portal Koperasi">
                             <img
                                 src="/images/logo-ui.webp"
                                 alt=""
@@ -151,6 +154,8 @@ export default function AnggotaLayout({
                                     {auth.user?.anggota_status && (
                                         <Link
                                             href={route('portal.profil')}
+                                            prefetch
+                                            cacheFor="30s"
                                             onClick={() => setDropdownOpen(false)}
                                             role="menuitem"
                                             className="shell-menu__item"
@@ -162,6 +167,8 @@ export default function AnggotaLayout({
                                     {isPengurus && (
                                         <Link
                                             href={route('dashboard')}
+                                            prefetch
+                                            cacheFor="30s"
                                             onClick={() => setDropdownOpen(false)}
                                             role="menuitem"
                                             className="shell-menu__item shell-menu__item--accent"
@@ -236,6 +243,8 @@ export default function AnggotaLayout({
                         <div className="flex justify-center">
                             <Link
                                 href={route('portal.pinjaman.create')}
+                                prefetch
+                                cacheFor="30s"
                                 aria-label="Ajukan pinjaman"
                                 className="shell-fab"
                             >
@@ -249,7 +258,11 @@ export default function AnggotaLayout({
             </nav>
             )}
 
-            {anggotaAktif && showPanduan && <Panduan onClose={() => setShowPanduan(false)} />}
+            {anggotaAktif && showPanduan && (
+                <Suspense fallback={null}>
+                    <Panduan onClose={() => setShowPanduan(false)} />
+                </Suspense>
+            )}
             <SecurityGuard />
         </div>
     );

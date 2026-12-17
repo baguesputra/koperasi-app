@@ -76,9 +76,9 @@ class HandleInertiaRequests extends Middleware
                 'tabunganTerkirim' => fn () => $request->session()->get('tabungan_terkirim'),
             ],
             'chipNominal' => fn () => SettingChipNominal::dikelompokkan(),
-            'notifications' => function () use ($user, $resolvePermissions) {
+            'notifications' => function () use ($user, $resolvePermissions, $request) {
                 $permissions = $resolvePermissions();
-                if (! $user || ! $permissions) {
+                if (! $user || ! $permissions || $request->is('portal', 'portal/*')) {
                     return [];
                 }
 

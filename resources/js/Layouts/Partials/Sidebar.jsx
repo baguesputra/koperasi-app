@@ -267,6 +267,8 @@ export default function Sidebar({ collapsed = false, expanding = false, mobile =
             <Link
                 key={item.label + keySuffix}
                 href={href}
+                prefetch
+                cacheFor="30s"
                 ref={isActive ? tautanAktif : undefined}
                 tabIndex={tersembunyi ? -1 : undefined}
                 onClick={mobile ? onNavigate : undefined}
@@ -424,6 +426,8 @@ export default function Sidebar({ collapsed = false, expanding = false, mobile =
                 >
                     <Link
                         href={route('profile.edit')}
+                        prefetch
+                        cacheFor="30s"
                         onClick={mobile ? onNavigate : undefined}
                         title="Profil Saya"
                         className={`rounded-full transition-all hover:opacity-90 ${
@@ -444,6 +448,8 @@ export default function Sidebar({ collapsed = false, expanding = false, mobile =
                 >
                     <Link
                         href={route('profile.edit')}
+                        prefetch
+                        cacheFor="30s"
                         onClick={mobile ? onNavigate : undefined}
                         title="Profil Saya"
                         className={`flex items-center gap-2 min-w-0 flex-1 rounded-xl p-1 -m-0.5 transition-all ${

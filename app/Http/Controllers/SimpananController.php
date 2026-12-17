@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Anggota;
 use App\Models\Simpanan;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Inertia\Inertia;
@@ -18,7 +19,8 @@ class SimpananController extends Controller
         $statusAktif = $request->string('status');
 
         $query = Anggota::query()
-            ->with(['simpanan' => fn ($q) => $q->latest('tanggal_input')]);
+            ->withSum(['simpanan as simpanan_pokok_sum' => fn ($q) => $q->where('jenis', 'pokok')], 'jumlah')
+            ->withSum(['simpanan as simpanan_wajib_sum' => fn ($q) => $q->where('jenis', 'wajib')], 'jumlah');
 
         if ($request->filled('cari')) {
             $cari = $request->string('cari');
@@ -41,8 +43,8 @@ class SimpananController extends Controller
             ->withQueryString()
             ->through(function ($a) {
                 $settlement = $a->resigned_settlement_json ?? [];
-                $pokok = (float) $a->simpanan->where('jenis', 'pokok')->sum('jumlah');
-                $wajib = (float) $a->simpanan->where('jenis', 'wajib')->sum('jumlah');
+                $pokok = (float) ($a->simpanan_pokok_sum ?? 0);
+                $wajib = (float) ($a->simpanan_wajib_sum ?? 0);
 
                 return [
                     'id' => $a->id,
@@ -59,12 +61,6 @@ class SimpananController extends Controller
                     'alokasi_dari_pokok' => (float) ($settlement['alokasi_dari_pokok'] ?? 0),
                     'alokasi_dari_wajib' => (float) ($settlement['alokasi_dari_wajib'] ?? 0),
                     'tanggal_resign' => $a->tanggal_resign?->format('d M Y'),
-                    'riwayat' => $a->simpanan->map(fn ($s) => [
-                        'jenis' => $s->jenis,
-                        'jumlah' => (float) $s->jumlah,
-                        'bulan_periode' => $s->bulan_periode,
-                        'tanggal_input' => $s->tanggal_input->format('d M Y'),
-                    ]),
                 ];
             });
 
@@ -118,6 +114,22 @@ class SimpananController extends Controller
                 'resign' => (int) ($anggotaCounts->resign ?? 0),
             ],
         ]);
+    }
+
+    public function riwayat(Anggota $anggota): JsonResponse
+    {
+        $riwayat = $anggota->simpanan()
+            ->latest('tanggal_input')
+            ->get(['jenis', 'jumlah', 'bulan_periode', 'tanggal_input'])
+            ->map(fn ($s) => [
+                'jenis' => $s->jenis,
+                'jumlah' => (float) $s->jumlah,
+                'bulan_periode' => $s->bulan_periode,
+                'tanggal_input' => $s->tanggal_input->format('d M Y'),
+            ])
+            ->values();
+
+        return response()->json(['riwayat' => $riwayat]);
     }
 
     public function show(Anggota $anggota): Response

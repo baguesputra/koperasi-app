@@ -1,5 +1,6 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { Head, router } from '@inertiajs/react';
+import axios from 'axios';
 import { Search, HeartHandshake, PiggyBank, Users, Wallet, ChevronRight, X, RefreshCw, History } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import useDebouncedValue from '@/Utils/useDebouncedValue';
@@ -44,6 +45,11 @@ export default function Index({
     const pertama = useRef(true);
     const [detailAnggota, setDetailAnggota] = useState(null);
     const [drawerOpen, setDrawerOpen] = useState(false);
+    const [riwayatDetail, setRiwayatDetail] = useState([]);
+    const [loadingRiwayat, setLoadingRiwayat] = useState(false);
+    const [errorRiwayat, setErrorRiwayat] = useState(false);
+    const riwayatCacheRef = useRef({});
+    const reqSeqRef = useRef(0);
 
     const filterAktif = Boolean((filters.cari ?? '') || cabangAktif || (filters.status ?? ''));
 
@@ -79,9 +85,45 @@ export default function Index({
         setCari(filters.cari ?? '');
     }, [filters.cari]);
 
+    function muatRiwayat(anggotaId, { force = false } = {}) {
+        const cached = !force ? riwayatCacheRef.current[anggotaId] : undefined;
+        if (cached) {
+            setRiwayatDetail(cached);
+            setLoadingRiwayat(false);
+            setErrorRiwayat(false);
+            return;
+        }
+
+        const seq = ++reqSeqRef.current;
+        setRiwayatDetail([]);
+        setLoadingRiwayat(true);
+        setErrorRiwayat(false);
+
+        axios
+            .get(route('simpanan.riwayat', anggotaId))
+            .then((res) => {
+                const items = Array.isArray(res.data?.riwayat) ? res.data.riwayat : [];
+                riwayatCacheRef.current[anggotaId] = items;
+                if (reqSeqRef.current === seq) {
+                    setRiwayatDetail(items);
+                }
+            })
+            .catch(() => {
+                if (reqSeqRef.current === seq) {
+                    setErrorRiwayat(true);
+                }
+            })
+            .finally(() => {
+                if (reqSeqRef.current === seq) {
+                    setLoadingRiwayat(false);
+                }
+            });
+    }
+
     function bukaDetail(a) {
         setDetailAnggota(a);
         setDrawerOpen(true);
+        muatRiwayat(a.id);
     }
 
     return (
@@ -336,12 +378,30 @@ export default function Index({
                             </DrawerSection>
                         )}
 
-                        <DrawerSection title={`Riwayat Simpanan (${detailAnggota.riwayat.length})`} icon={History} padding="none">
-                            {detailAnggota.riwayat.length === 0 ? (
+                        <DrawerSection
+                            title={loadingRiwayat ? 'Riwayat Simpanan' : `Riwayat Simpanan (${riwayatDetail.length})`}
+                            icon={History}
+                            padding="none"
+                        >
+                            {loadingRiwayat ? (
+                                <p className="py-8 text-center text-sm text-slate-500">Memuat riwayat simpanan...</p>
+                            ) : errorRiwayat ? (
+                                <div className="py-8 text-center space-y-2">
+                                    <p className="text-sm text-rose-600">Gagal memuat riwayat simpanan.</p>
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => muatRiwayat(detailAnggota.id, { force: true })}
+                                    >
+                                        Coba Lagi
+                                    </Button>
+                                </div>
+                            ) : riwayatDetail.length === 0 ? (
                                 <p className="py-8 text-center text-sm text-slate-500">Belum ada riwayat simpanan.</p>
                             ) : (
                                 <ul className="divide-y divide-slate-100">
-                                    {detailAnggota.riwayat.map((r, i) => (
+                                    {riwayatDetail.map((r, i) => (
                                         <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-brand-green-light/25 transition-colors">
                                             <div className="flex items-center gap-2.5 min-w-0">
                                                 <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full border shrink-0 ${jenisTone[r.jenis] ?? 'bg-slate-100 text-slate-600 border-slate-200'}`}>

@@ -14,6 +14,16 @@ export default defineConfig({
             host: '127.0.0.1',
             port: vitePort,
         },
+        watch: {
+            ignored: [
+                '**/storage/**',
+                '**/vendor/**',
+                '**/public/build/**',
+                '**/database/**',
+                '**/test-results/**',
+                '**/baileys-service/**',
+            ],
+        },
     },
     plugins: [
         laravel({

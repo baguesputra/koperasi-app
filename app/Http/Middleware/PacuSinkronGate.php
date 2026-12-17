@@ -28,7 +28,7 @@ class PacuSinkronGate
             return;
         }
 
-        if (! $request->isMethod('GET') || $request->expectsJson()) {
+        if (! $request->isMethod('GET') || $request->expectsJson() || $request->header('X-Inertia') || PHP_SAPI === 'cli-server') {
             return;
         }
 

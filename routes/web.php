@@ -177,6 +177,7 @@ Route::get('/verifikasi/resign/{anggota}', [VerifikasiController::class, 'resign
 
 Route::middleware(['auth', 'permission:simpanan.lihat'])->group(function () {
     Route::get('/simpanan', [SimpananController::class, 'index'])->name('simpanan.index');
+    Route::get('/simpanan/{anggota}/riwayat', [SimpananController::class, 'riwayat'])->name('simpanan.riwayat');
     Route::get('/simpanan/{anggota}', [SimpananController::class, 'show'])->name('simpanan.show');
 });
 
