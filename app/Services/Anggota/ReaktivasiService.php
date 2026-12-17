@@ -26,6 +26,10 @@ class ReaktivasiService
         DB::transaction(function () use ($anggota, $alasan, $aktor) {
             $anggotaLocked = Anggota::lockForUpdate()->findOrFail($anggota->id);
 
+            if ((int) $anggotaLocked->user_id === (int) $aktor->id) {
+                throw new RuntimeException('Anda tidak dapat mengaktifkan kembali akun Anda sendiri.');
+            }
+
             if (! in_array($anggotaLocked->status, ['resign'], true)) {
                 throw new RuntimeException(
                     "Anggota {$anggotaLocked->nama} berstatus '{$anggotaLocked->status}', tidak bisa diaktifkan kembali."

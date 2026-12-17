@@ -195,11 +195,20 @@ class TabunganTransaksiService
         }
 
         $tgl = Carbon::parse($tanggal)->startOfDay();
+        $rekening->loadMissing('anggota');
+        if ($rekening->anggota && (int) $rekening->anggota->user_id === $aktorId) {
+            throw new RuntimeException('Anda tidak diperbolehkan mencatat setoran tunai pada rekening tabungan milik Anda sendiri.');
+        }
+
         $fileMeta = $bukti ? $this->simpanBuktiPrivat($bukti, 'setor', $tgl) : null;
 
         return DB::transaction(function () use ($rekening, $nominal, $akunKas, $tgl, $keterangan, $fileMeta, $aktorId) {
             $rekLocked = RekeningTabungan::lockForUpdate()->findOrFail($rekening->id);
             $rekLocked->loadMissing('anggota');
+
+            if ($rekLocked->anggota && (int) $rekLocked->anggota->user_id === $aktorId) {
+                throw new RuntimeException('Anda tidak diperbolehkan mencatat setoran tunai pada rekening tabungan milik Anda sendiri.');
+            }
 
             if ($rekLocked->status !== 'aktif') {
                 throw new RuntimeException('Rekening tabungan tidak aktif.');
@@ -778,6 +787,10 @@ class TabunganTransaksiService
             $rekening = RekeningTabungan::lockForUpdate()->findOrFail($trx->rekening_tabungan_id);
             $rekening->loadMissing('anggota');
 
+            if ($rekening->anggota && (int) $rekening->anggota->user_id === $aktorId) {
+                throw new RuntimeException('Anda tidak diperbolehkan membatalkan transaksi pada rekening tabungan milik Anda sendiri.');
+            }
+
             if ($trx->dibatalkan_pada !== null) {
                 throw new RuntimeException('Transaksi tabungan ini sudah pernah dibatalkan.');
             }
@@ -876,7 +889,7 @@ class TabunganTransaksiService
         return [
             'path' => $path,
             'nama_asli' => $file->getClientOriginalName(),
-            'mime' => $file->getClientMimeType() ?: 'application/octet-stream',
+            'mime' => $file->getMimeType() ?: 'application/octet-stream',
         ];
     }
 }

@@ -227,10 +227,19 @@ class AnggotaController extends Controller
      */
     public function ssoToken(Request $request): JsonResponse
     {
-        $token = $request->user()->createToken('sso_token')->plainTextToken;
+        $user = $request->user();
+        if ($user->status === 'nonaktif' || $user->anggota?->status === 'resign') {
+            return response()->json([
+                'message' => $user->anggota?->status === 'resign'
+                    ? 'Akun Anda telah di-resign dari koperasi.'
+                    : 'Akun Anda dinonaktifkan. Silakan hubungi pengurus koperasi.',
+            ], 403);
+        }
+
+        $token = $user->createToken('sso_token')->plainTextToken;
 
         return response()->json([
-            'user' => $request->user(),
+            'user' => $user,
             'token' => $token,
         ]);
     }

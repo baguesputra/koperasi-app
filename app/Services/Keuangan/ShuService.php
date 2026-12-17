@@ -325,9 +325,26 @@ class ShuService
     public function simpanRincianPengelola(ShuPeriode $periode, ?array $pengurus, ?array $pengawas, int $userId): ShuPeriode
     {
         $this->wajibDraft($periode);
+
+        $komponen = $periode->nominalKomponen();
+        $rincianPengurus = $this->normalkanRincianPengurus($pengurus);
+        $rincianPengawas = $this->normalkanRincian($pengawas);
+
+        $totalPengurus = round((float) collect($rincianPengurus)->sum('nominal'), 2);
+        $paguPengurus = round((float) ($komponen['pengurus'] ?? 0), 2);
+        if ($totalPengurus > $paguPengurus + 0.01) {
+            throw new RuntimeException('Total rincian SHU pengurus (Rp '.number_format($totalPengurus, 0, ',', '.').') melebihi alokasi komponen pengurus (Rp '.number_format($paguPengurus, 0, ',', '.').').');
+        }
+
+        $totalPengawas = round((float) collect($rincianPengawas)->sum('nominal'), 2);
+        $paguPengawas = round((float) ($komponen['pengawas'] ?? 0), 2);
+        if ($totalPengawas > $paguPengawas + 0.01) {
+            throw new RuntimeException('Total rincian SHU pengawas (Rp '.number_format($totalPengawas, 0, ',', '.').') melebihi alokasi komponen pengawas (Rp '.number_format($paguPengawas, 0, ',', '.').').');
+        }
+
         $periode->update([
-            'pengurus_rincian' => $this->normalkanRincianPengurus($pengurus),
-            'pengawas_rincian' => $this->normalkanRincian($pengawas),
+            'pengurus_rincian' => $rincianPengurus,
+            'pengawas_rincian' => $rincianPengawas,
         ]);
 
         AuditLog::catat(
@@ -632,7 +649,7 @@ class ShuService
             $fileMeta = [
                 'path' => $path,
                 'nama_asli' => $bukti->getClientOriginalName(),
-                'mime' => $bukti->getClientMimeType() ?: 'application/octet-stream',
+                'mime' => $bukti->getMimeType() ?: 'application/octet-stream',
             ];
         }
 

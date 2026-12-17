@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureAnggotaAktif;
 use App\Http\Middleware\EnsurePasswordChanged;
+use App\Http\Middleware\EnsureUserAktifApi;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\IdempotencyMiddleware;
 use App\Http\Middleware\PacuSinkronGate;
@@ -48,6 +49,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => PermissionMiddleware::class,
             'idempotent' => IdempotencyMiddleware::class,
             'anggota.aktif' => EnsureAnggotaAktif::class,
+            'user.aktif.api' => EnsureUserAktifApi::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

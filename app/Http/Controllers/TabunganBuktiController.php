@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\PengajuanTransaksiTabungan;
 use App\Models\TabunganTransaksi;
+use App\Support\SafeFileResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class TabunganBuktiController extends Controller
@@ -54,17 +54,11 @@ class TabunganBuktiController extends Controller
 
     private function kirimFilePrivat(?string $path, ?string $namaAsli, ?string $mime): BinaryFileResponse
     {
-        if (! $path || ! Storage::disk('local')->exists($path)) {
-            abort(404, 'File bukti transaksi tidak ditemukan.');
-        }
-
-        $fullPath = Storage::disk('local')->path($path);
-        $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', (string) ($namaAsli ?: basename($path)));
-
-        return response()->file($fullPath, [
-            'Content-Type' => $mime ?: 'application/octet-stream',
-            'Content-Disposition' => 'inline; filename="'.$safeName.'"',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return SafeFileResponse::sendPrivateFile(
+            $path,
+            $namaAsli,
+            $mime,
+            'File bukti transaksi tidak ditemukan.',
+        );
     }
 }

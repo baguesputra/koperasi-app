@@ -41,10 +41,36 @@ class DashboardController extends Controller
         'kembali_talangan_ke_sosial',
     ];
 
+    /** @var array<int, string> */
+    private const IZIN_DASHBOARD_PENGURUS = [
+        'anggota.lihat',
+        'anggota.kelola',
+        'simpanan.lihat',
+        'pinjaman.lihat',
+        'pinjaman.tinjau-admin',
+        'pinjaman.tinjau-bendahara',
+        'pinjaman.approve-ketua',
+        'pinjaman.cairkan',
+        'kas.lihat',
+        'laporan.lihat',
+        'tabungan.lihat',
+        'pengaturan.kelola',
+        'pengaturan.kebijakan.lihat',
+        'pengaturan.audit.lihat',
+        'shu.lihat',
+        'penghapusan.lihat',
+    ];
+
     public function index(): Response|RedirectResponse
     {
-        if (auth()->user()->hasRole('anggota')) {
-            return redirect()->route('portal.dashboard');
+        $user = auth()->user();
+
+        if (! $user || ! $user->hasAnyPermission(self::IZIN_DASHBOARD_PENGURUS)) {
+            if ($user && ($user->hasRole('anggota') || $user->can('portal.akses'))) {
+                return redirect()->route('portal.dashboard');
+            }
+
+            abort(403, 'Anda tidak memiliki akses ke Dashboard Pengurus.');
         }
 
         $kas = KasKoperasi::first();

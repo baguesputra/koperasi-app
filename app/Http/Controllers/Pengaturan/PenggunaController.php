@@ -106,6 +106,10 @@ class PenggunaController extends Controller
         ]);
         $user->syncRoles([$validated['role']]);
 
+        if ($validated['status'] === 'nonaktif') {
+            $user->tokens()->delete();
+        }
+
         AuditLog::catat(
             'tambah_pengguna',
             "Akun baru dibuat untuk {$user->name} ({$user->no_karyawan}) dengan role '{$validated['role']}'.",
@@ -156,6 +160,10 @@ class PenggunaController extends Controller
             'jabatan_pengawas' => $validated['role'] === 'pengawas' ? ($validated['jabatan_pengawas'] ?? $user->jabatan_pengawas) : null,
         ]);
         $user->syncRoles([$validated['role']]);
+
+        if ($validated['status'] === 'nonaktif') {
+            $user->tokens()->delete();
+        }
 
         AuditLog::catat(
             'update_pengguna',
@@ -222,13 +230,14 @@ class PenggunaController extends Controller
             return back()->withErrors(['pengguna' => 'Tidak dapat menonaktifkan akun yang sedang Anda gunakan.']);
         }
 
+        if ($this->akunDilindungi($user)) {
+            return back()->withErrors(['pengguna' => 'Akun utama sistem tidak dapat diubah statusnya oleh pengguna lain.']);
+        }
+
         if ($user->status === 'nonaktif') {
             $user->update(['status' => 'aktif']);
             $status = 'diaktifkan';
         } else {
-            if ($this->akunDilindungi($user)) {
-                return back()->withErrors(['pengguna' => 'Akun utama sistem tidak dapat dinonaktifkan.']);
-            }
             $user->update(['status' => 'nonaktif']);
             // ponytail: nonaktif = tendang semua perangkat.
             $user->tokens()->delete();
@@ -267,6 +276,10 @@ class PenggunaController extends Controller
 
     private function akunDilindungi(User $user): bool
     {
-        return in_array($user->no_karyawan, self::NO_KARYAWAN_ROOT);
+        if (in_array($user->no_karyawan, self::NO_KARYAWAN_ROOT, true)) {
+            return true;
+        }
+
+        return $user->hasRole('super_admin') && ! auth()->user()?->hasRole('super_admin');
     }
 }

@@ -13,10 +13,20 @@ class EnsurePasswordChanged
     {
         $user = $request->user();
 
+        if ($user && array_key_exists('status', $user->getAttributes()) && $user->status === 'nonaktif') {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('login')->withErrors([
+                'no_karyawan' => 'Akun Anda dinonaktifkan. Silakan hubungi pengurus koperasi.',
+            ]);
+        }
+
         // Blokir anggota yang sudah di-resign dari mengakses aplikasi.
         // Hanya cek untuk user yang punya relasi anggota (bukan sekretaris/bendahara/ketua).
         if ($user && $user->anggota && $user->anggota->status === 'resign') {
-            Auth::logout();
+            Auth::guard('web')->logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 

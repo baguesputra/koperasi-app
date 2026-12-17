@@ -958,7 +958,7 @@ class PersetujuanHubService
         bool $isRiwayat = false,
         ?float $saldoBank = null,
     ): array {
-        $detail = $this->formatPinjaman->format($p, withLimit: false, saldoBank: $saldoBank);
+        $detail = $this->formatPinjaman->format($p, withLimit: $tahap === 'bendahara' && ! $isRiwayat, saldoBank: $saldoBank);
         $nominal = (float) ($detail['nominal_disetujui_bendahara'] ?? $detail['nominal_diminta'] ?? $p->nominal);
         $tenor = (int) ($detail['tenor_disetujui_bendahara'] ?? $detail['tenor_diminta'] ?? $p->tenor_bulan);
 

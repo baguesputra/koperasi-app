@@ -49,7 +49,14 @@ class PinjamanResource extends JsonResource
 
         $tglAnggota = $this->anggota?->tanggal_jadi_anggota ?? $this->anggota?->tanggal_mulai_kerja;
         $lamaKeanggotaanTahun = $tglAnggota ? round($tglAnggota->diffInDays(now()) / 365, 1) : 0.0;
-        if ($sedangReview) {
+        $bolehLihatKas = $request->user()?->hasAnyPermission([
+            'kas.lihat',
+            'pinjaman.tinjau-bendahara',
+            'pinjaman.approve-ketua',
+            'pinjaman.cairkan',
+        ]) ?? false;
+
+        if ($sedangReview && $bolehLihatKas) {
             if (! $request->attributes->has('pinjaman_resource.saldo_bank')) {
                 $request->attributes->set('pinjaman_resource.saldo_bank', (float) (KasKoperasi::query()->value('saldo_bank') ?? 0));
             }
@@ -105,9 +112,9 @@ class PinjamanResource extends JsonResource
             'snapshot_atas_nama' => $this->snapshot_atas_nama,
             'kas' => [
                 'saldo_sekarang' => $saldoBankSekarang,
-                'saldo_bendahara' => $this->kas_saldo_bendahara !== null ? (float) $this->kas_saldo_bendahara : null,
-                'saldo_ketua' => $this->kas_saldo_ketua !== null ? (float) $this->kas_saldo_ketua : null,
-                'sisa_ketua' => $this->kas_sisa_ketua !== null ? (float) $this->kas_sisa_ketua : null,
+                'saldo_bendahara' => $bolehLihatKas && $this->kas_saldo_bendahara !== null ? (float) $this->kas_saldo_bendahara : null,
+                'saldo_ketua' => $bolehLihatKas && $this->kas_saldo_ketua !== null ? (float) $this->kas_saldo_ketua : null,
+                'sisa_ketua' => $bolehLihatKas && $this->kas_sisa_ketua !== null ? (float) $this->kas_sisa_ketua : null,
             ],
             'beban_angsuran' => [
                 'cicilan_pertama' => (float) ($barisBeban[0]['total_bayar'] ?? 0),

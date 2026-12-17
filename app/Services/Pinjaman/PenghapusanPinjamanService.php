@@ -473,7 +473,11 @@ class PenghapusanPinjamanService
             $anggota->update(['status' => 'nonaktif']);
         }
         if ($anggota->user_id) {
-            User::where('id', $anggota->user_id)->update(['status' => 'nonaktif']);
+            $userNonaktif = User::find($anggota->user_id);
+            if ($userNonaktif) {
+                $userNonaktif->update(['status' => 'nonaktif']);
+                $userNonaktif->tokens()->delete();
+            }
         }
 
         $waktuFinal = now();

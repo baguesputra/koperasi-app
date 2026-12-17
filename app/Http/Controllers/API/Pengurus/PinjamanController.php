@@ -122,6 +122,12 @@ class PinjamanController extends Controller
      */
     public function preview(Request $request, Pinjaman $pinjaman): JsonResponse
     {
+        if (! $request->user()->hasAnyPermission(['pinjaman.tinjau-bendahara', 'pinjaman.approve-ketua'])) {
+            abort(response()->json([
+                'message' => 'Anda tidak memiliki akses melihat simulasi keputusan pinjaman.',
+            ], 403));
+        }
+
         $request->validate([
             'nominal' => ['nullable', 'numeric', 'min:1'],
             'tenor_bulan' => ['nullable', 'integer', 'min:1', 'max:120'],

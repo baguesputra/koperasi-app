@@ -37,7 +37,7 @@ class MobileSsoController extends Controller
 
             $record->update(['used_at' => now()]);
             $user = $record->user;
-            if (! $user || $user->status === 'nonaktif') {
+            if (! $user || $user->status === 'nonaktif' || $user->anggota?->status === 'resign') {
                 return null;
             }
 

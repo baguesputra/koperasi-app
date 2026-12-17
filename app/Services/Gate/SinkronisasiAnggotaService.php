@@ -321,6 +321,7 @@ class SinkronisasiAnggotaService
                 ]);
                 if ($statusAwal === 'nonaktif') {
                     $user->update(['status' => 'nonaktif']);
+                    $user->tokens()->delete();
                 }
                 $this->catatSimpananPokok($anggota, $aktorId);
             } else {
@@ -348,6 +349,7 @@ class SinkronisasiAnggotaService
 
                 if ($statusBaru === 'nonaktif' && $user->status !== 'nonaktif') {
                     $user->update(['status' => 'nonaktif']);
+                    $user->tokens()->delete();
                 } elseif ($pulih && $user->status === 'nonaktif') {
                     $user->update(['status' => 'aktif']);
                 }

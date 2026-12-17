@@ -16,6 +16,7 @@ use Database\Seeders\PermissionSeeder;
 use Database\Seeders\RoleSeeder;
 use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use Tests\TestCase;
 
 class ShuTest extends TestCase
@@ -280,7 +281,7 @@ class ShuTest extends TestCase
         $this->assertStringContainsString("Komponen Pembagian SHU {$periode->tahun_buku}.xlsx", (string) $res->headers->get('content-disposition'));
 
         $filePath = $res->getFile()->getPathname();
-        $reader = new \PhpOffice\PhpSpreadsheet\Reader\Xlsx();
+        $reader = new Xlsx;
         $spreadsheet = $reader->load($filePath);
         $this->assertSame(['Komponen SHU', "Distribusi SHU {$periode->tahun_buku}"], $spreadsheet->getSheetNames());
 
@@ -306,7 +307,7 @@ class ShuTest extends TestCase
         $service->simpanRincianPengelola(
             $periode,
             [['anggota_id' => $a->id, 'jabatan' => 'Ketua', 'nominal' => 1_000_000]],
-            [['nama' => 'Pengawas Luar', 'nominal' => 900_000]],
+            [['nama' => 'Pengawas Luar', 'nominal' => 400_000]],
             $user->id,
         );
 

@@ -25,11 +25,12 @@ class PersetujuanPinjamanService
      */
     public function tolakBilaSelfApproval(Pinjaman $pinjaman, ?int $aktorId = null): void
     {
+        $pinjaman->loadMissing('anggota');
         $saya = $aktorId ?? auth()->id();
         $pengaju = $pinjaman->pengaju_user_id;
         $pemilik = $pinjaman->anggota?->user_id;
 
-        if (($pengaju && $pengaju === $saya) || ($pemilik && $pemilik === $saya)) {
+        if ($saya !== null && (($pengaju !== null && (int) $pengaju === (int) $saya) || ($pemilik !== null && (int) $pemilik === (int) $saya))) {
             throw new RuntimeException('Anda tidak dapat memproses pengajuan Anda sendiri.');
         }
     }
@@ -520,7 +521,7 @@ class PersetujuanPinjamanService
         return [
             'path' => $path,
             'nama_asli' => $file->getClientOriginalName(),
-            'mime' => $file->getClientMimeType() ?: 'application/octet-stream',
+            'mime' => $file->getMimeType() ?: 'application/octet-stream',
         ];
     }
 

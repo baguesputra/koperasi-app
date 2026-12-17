@@ -95,6 +95,7 @@ class ResignServiceTest extends TestCase
         Storage::fake('local');
 
         $user = $this->actor();
+        $pemilik = $this->actor();
         $this->actingAs($user);
         KasKoperasi::create([
             'saldo_pinjaman' => 0,
@@ -103,7 +104,7 @@ class ResignServiceTest extends TestCase
             'saldo_bank' => 5_000_000,
             'saldo_kas_kecil' => 1_000_000,
         ]);
-        $anggota = $this->anggotaDenganSimpananDanPinjaman($user);
+        $anggota = $this->anggotaDenganSimpananDanPinjaman($pemilik);
 
         $service = app(ResignService::class);
         $tgl = now()->format('Y-m-d');

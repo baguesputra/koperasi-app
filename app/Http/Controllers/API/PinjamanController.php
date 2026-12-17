@@ -180,21 +180,8 @@ class PinjamanController extends Controller
 
         $user = $request->user();
 
-        if ($request->filled('pin')) {
-            $pinCheck = app(PinSecurityService::class)->verify($user, (string) $request->pin, $request);
-            if (! $pinCheck['valid']) {
-                return response()->json([
-                    'status' => $pinCheck['locked_out'] ? 'locked_out' : 'failed',
-                    'message' => $pinCheck['message'],
-                    'remaining' => $pinCheck['remaining'],
-                    'errors' => ['pin' => [$pinCheck['message']]],
-                ], $pinCheck['locked_out'] ? 423 : 422);
-            }
-        } elseif ($user->hasPin() && ! $request->boolean('biometric_verified')) {
-            return response()->json([
-                'message' => 'PIN keamanan wajib dimasukkan untuk mengonfirmasi pengajuan pinjaman.',
-                'errors' => ['pin' => ['PIN keamanan wajib dimasukkan.']],
-            ], 422);
+        if ($pinError = $this->verifikasiPinAtauBiometrik($request, $user, 'PIN keamanan wajib dimasukkan untuk mengonfirmasi pengajuan pinjaman.')) {
+            return $pinError;
         }
 
         $anggota = $this->anggotaOrFail($request);
@@ -310,21 +297,8 @@ class PinjamanController extends Controller
             return response()->json(['message' => 'Anda tidak berhak mengubah pengajuan ini.'], 403);
         }
 
-        if ($request->filled('pin')) {
-            $pinCheck = app(PinSecurityService::class)->verify($user, (string) $request->pin, $request);
-            if (! $pinCheck['valid']) {
-                return response()->json([
-                    'status' => $pinCheck['locked_out'] ? 'locked_out' : 'failed',
-                    'message' => $pinCheck['message'],
-                    'remaining' => $pinCheck['remaining'],
-                    'errors' => ['pin' => [$pinCheck['message']]],
-                ], $pinCheck['locked_out'] ? 423 : 422);
-            }
-        } elseif ($user->hasPin() && ! $request->boolean('biometric_verified')) {
-            return response()->json([
-                'message' => 'PIN keamanan wajib dimasukkan untuk mengonfirmasi perubahan pengajuan.',
-                'errors' => ['pin' => ['PIN keamanan wajib dimasukkan.']],
-            ], 422);
+        if ($pinError = $this->verifikasiPinAtauBiometrik($request, $user, 'PIN keamanan wajib dimasukkan untuk mengonfirmasi perubahan pengajuan.')) {
+            return $pinError;
         }
 
         if (! $pinjaman->bisaDieditOlehPemohon()) {
@@ -420,21 +394,8 @@ class PinjamanController extends Controller
             return response()->json(['message' => 'Anda tidak berhak membatalkan pengajuan ini.'], 403);
         }
 
-        if ($request->filled('pin')) {
-            $pinCheck = app(PinSecurityService::class)->verify($user, (string) $request->pin, $request);
-            if (! $pinCheck['valid']) {
-                return response()->json([
-                    'status' => $pinCheck['locked_out'] ? 'locked_out' : 'failed',
-                    'message' => $pinCheck['message'],
-                    'remaining' => $pinCheck['remaining'],
-                    'errors' => ['pin' => [$pinCheck['message']]],
-                ], $pinCheck['locked_out'] ? 423 : 422);
-            }
-        } elseif ($user->hasPin() && ! $request->boolean('biometric_verified')) {
-            return response()->json([
-                'message' => 'PIN keamanan wajib dimasukkan untuk membatalkan pengajuan.',
-                'errors' => ['pin' => ['PIN keamanan wajib dimasukkan.']],
-            ], 422);
+        if ($pinError = $this->verifikasiPinAtauBiometrik($request, $user, 'PIN keamanan wajib dimasukkan untuk membatalkan pengajuan.')) {
+            return $pinError;
         }
 
         try {
@@ -449,6 +410,49 @@ class PinjamanController extends Controller
             'message' => 'Pengajuan pinjaman berhasil dibatalkan.',
             'data' => (new PinjamanResource($pinjaman))->resolve(),
         ]);
+    }
+
+    private function verifikasiPinAtauBiometrik(Request $request, $user, string $pesanWajib): ?JsonResponse
+    {
+        $pinService = app(PinSecurityService::class);
+
+        if ($request->filled('pin')) {
+            $pinCheck = $pinService->verify($user, (string) $request->pin, $request);
+            if (! $pinCheck['valid']) {
+                return response()->json([
+                    'status' => $pinCheck['locked_out'] ? 'locked_out' : 'failed',
+                    'message' => $pinCheck['message'],
+                    'remaining' => $pinCheck['remaining'],
+                    'errors' => ['pin' => [$pinCheck['message']]],
+                ], $pinCheck['locked_out'] ? 423 : 422);
+            }
+
+            return null;
+        }
+
+        if (! $user->hasPin()) {
+            return null;
+        }
+
+        if ($pinService->terkunci($user)) {
+            $pesan = 'PIN Anda sedang dikunci sementara karena percobaan salah berulang. Coba lagi nanti atau hubungi Sekretaris.';
+
+            return response()->json([
+                'status' => 'locked_out',
+                'message' => $pesan,
+                'remaining' => 0,
+                'errors' => ['pin' => [$pesan]],
+            ], 423);
+        }
+
+        if (! $request->boolean('biometric_verified')) {
+            return response()->json([
+                'message' => $pesanWajib,
+                'errors' => ['pin' => ['PIN keamanan wajib dimasukkan.']],
+            ], 422);
+        }
+
+        return null;
     }
 
     private function hasLimitApplicationInProgress(int $anggotaId): bool

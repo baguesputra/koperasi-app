@@ -33,6 +33,7 @@ class UserFactory extends Factory
             'pin_failed_attempts' => 0,
             'sso_id' => null,
             'auth_provider' => 'local',
+            'status' => 'aktif',
         ];
     }
 

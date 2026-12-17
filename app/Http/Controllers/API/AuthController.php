@@ -43,6 +43,18 @@ class AuthController extends Controller
             ]);
         }
 
+        if ($user->status === 'nonaktif') {
+            return response()->json([
+                'message' => 'Akun Anda dinonaktifkan. Silakan hubungi pengurus koperasi.',
+            ], 403);
+        }
+
+        if ($user->anggota?->status === 'resign') {
+            return response()->json([
+                'message' => 'Akun Anda telah di-resign dari koperasi. Hubungi Sekretaris untuk informasi lebih lanjut.',
+            ], 403);
+        }
+
         $token = $user->createToken($request->device_name ?? 'mobile')->plainTextToken;
 
         return response()->json([

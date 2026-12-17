@@ -34,6 +34,10 @@ class PercepatanPinjamanService
             $anggotaLocked = Anggota::lockForUpdate()->findOrFail($pinjaman->anggota_id);
             $pinjamanLocked = Pinjaman::with('anggota.user')->lockForUpdate()->findOrFail($pinjaman->id);
 
+            if ($anggotaLocked->status !== 'aktif') {
+                throw new RuntimeException('Hanya anggota berstatus aktif yang dapat mengajukan perubahan tenor atau pelunasan dipercepat.');
+            }
+
             $adaPinjamanBerjalan = $anggotaLocked->pinjaman()
                 ->whereIn('status', ['diajukan', 'approved_admin', 'approved_bendahara'])
                 ->exists();

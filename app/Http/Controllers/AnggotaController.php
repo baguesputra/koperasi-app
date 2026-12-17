@@ -149,6 +149,10 @@ class AnggotaController extends Controller
 
     public function update(UpdateAnggotaRequest $request, Anggota $anggota)
     {
+        if ((int) $anggota->user_id === (int) $request->user()->id) {
+            abort(403, 'Anda tidak dapat mengubah data keanggotaan atau limit khusus milik Anda sendiri.');
+        }
+
         $limitCustomLama = $anggota->limit_custom;
 
         $anggota->update($request->validated());

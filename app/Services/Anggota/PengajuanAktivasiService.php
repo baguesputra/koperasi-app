@@ -110,6 +110,10 @@ class PengajuanAktivasiService
             $anggota = Anggota::lockForUpdate()->findOrFail($pengajuan->anggota_id);
             $pengajuanLocked = PengajuanAktivasi::lockForUpdate()->findOrFail($pengajuan->id);
 
+            if ($aktorId !== null && $anggota->user_id && (int) $anggota->user_id === $aktorId) {
+                throw new RuntimeException('Anda tidak dapat menyetujui pengajuan aktivasi akun Anda sendiri.');
+            }
+
             if ($pengajuanLocked->status !== 'diajukan') {
                 throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat disetujui.');
             }
@@ -162,6 +166,10 @@ class PengajuanAktivasiService
 
         DB::transaction(function () use ($pengajuan, $catatan, $aktorId) {
             $pengajuanLocked = PengajuanAktivasi::with('anggota')->lockForUpdate()->findOrFail($pengajuan->id);
+
+            if ($aktorId !== null && $pengajuanLocked->anggota?->user_id && (int) $pengajuanLocked->anggota->user_id === $aktorId) {
+                throw new RuntimeException('Anda tidak dapat menolak pengajuan aktivasi akun Anda sendiri.');
+            }
 
             if ($pengajuanLocked->status !== 'diajukan') {
                 throw new RuntimeException('Hanya pengajuan berstatus Diajukan yang dapat ditolak.');

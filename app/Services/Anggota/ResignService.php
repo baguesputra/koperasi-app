@@ -66,6 +66,10 @@ class ResignService
         DB::transaction(function () use ($anggota, $alasan, $tanggalResign, $aktor, $rekeningTujuan, &$pascaTransaksi) {
             $anggotaLocked = Anggota::lockForUpdate()->findOrFail($anggota->id);
 
+            if ((int) $anggotaLocked->user_id === (int) $aktor->id) {
+                throw new RuntimeException('Anda tidak dapat memproses resign untuk akun Anda sendiri.');
+            }
+
             if ($anggotaLocked->status !== 'aktif') {
                 throw new RuntimeException(
                     "Anggota {$anggotaLocked->nama} berstatus '{$anggotaLocked->status}', tidak bisa di-resign."
@@ -268,7 +272,11 @@ class ResignService
             ]);
 
             if ($anggotaLocked->user_id) {
-                User::where('id', $anggotaLocked->user_id)->update(['status' => 'nonaktif']);
+                $userNonaktif = User::find($anggotaLocked->user_id);
+                if ($userNonaktif) {
+                    $userNonaktif->update(['status' => 'nonaktif']);
+                    $userNonaktif->tokens()->delete();
+                }
             }
 
             AuditLog::catat(
@@ -336,6 +344,10 @@ class ResignService
 
         DB::transaction(function () use ($anggota, $tglCair, $akunKas, $catatan, $aktorId, $fileMeta, &$settlementFinal) {
             $anggotaLocked = Anggota::lockForUpdate()->findOrFail($anggota->id);
+
+            if ($aktorId !== null && (int) $anggotaLocked->user_id === (int) $aktorId) {
+                throw new RuntimeException('Anda tidak dapat mencairkan pengembalian resign untuk akun Anda sendiri.');
+            }
 
             if ($anggotaLocked->status_pencairan_resign !== 'menunggu') {
                 throw new RuntimeException('Pengembalian resign anggota ini tidak sedang menunggu pencairan.');
@@ -745,7 +757,11 @@ class ResignService
         $pinjaman->update(['status' => 'lunas']);
 
         if ($anggota->user_id) {
-            User::where('id', $anggota->user_id)->update(['status' => 'nonaktif']);
+            $userNonaktif = User::find($anggota->user_id);
+            if ($userNonaktif) {
+                $userNonaktif->update(['status' => 'nonaktif']);
+                $userNonaktif->tokens()->delete();
+            }
         }
 
         $settlement['mode'] = 'selesai';

@@ -88,6 +88,12 @@ class AnggotaKelolaController extends Controller
             ], 403));
         }
 
+        if ((int) $anggota->user_id === (int) $request->user()->id) {
+            abort(response()->json([
+                'message' => 'Anda tidak dapat mengubah data keanggotaan atau limit khusus milik Anda sendiri.',
+            ], 403));
+        }
+
         $limitCustomLama = $anggota->limit_custom;
         $anggota->update($request->validated());
 
@@ -193,7 +199,7 @@ class AnggotaKelolaController extends Controller
      */
     public function reaktivasi(ReaktivasiAnggotaRequest $request, Anggota $anggota, ReaktivasiService $service): JsonResponse
     {
-        if (! $request->user()->can('anggota.resign') && ! $request->user()->can('anggota.kelola')) {
+        if (! $request->user()->can('anggota.resign')) {
             abort(response()->json([
                 'message' => 'Anda tidak memiliki akses reaktivasi anggota.',
             ], 403));

@@ -10,9 +10,9 @@ use App\Models\ShuKomponenPembayaran;
 use App\Models\ShuPencairanBatch;
 use App\Models\ShuPeriode;
 use App\Services\Keuangan\ShuService;
+use App\Support\SafeFileResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Maatwebsite\Excel\Facades\Excel;
@@ -495,11 +495,11 @@ class ShuController extends Controller
 
     public function buktiBatch(ShuPencairanBatch $batch)
     {
-        abort_unless($batch->bukti_path && Storage::disk('local')->exists($batch->bukti_path), 404);
-
-        return response()->file(
-            Storage::disk('local')->path($batch->bukti_path),
-            $batch->bukti_mime ? ['Content-Type' => $batch->bukti_mime] : []
+        return SafeFileResponse::sendPrivateFile(
+            $batch->bukti_path,
+            $batch->bukti_nama_asli,
+            $batch->bukti_mime,
+            'File bukti batch pencairan SHU tidak ditemukan.',
         );
     }
 
