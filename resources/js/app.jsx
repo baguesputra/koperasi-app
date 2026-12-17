@@ -4,6 +4,7 @@ import './bootstrap';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
+import ErrorBoundary from './Components/ErrorBoundary';
 import ErrorModalProvider from './Components/ErrorModalProvider';
 import { PrivacyProvider } from './Contexts/PrivacyContext';
 
@@ -27,11 +28,13 @@ createInertiaApp({
         const root = createRoot(el);
 
         root.render(
-            <ErrorModalProvider>
-                <PrivacyProvider>
-                    <App {...props} />
-                </PrivacyProvider>
-            </ErrorModalProvider>,
+            <ErrorBoundary>
+                <ErrorModalProvider>
+                    <PrivacyProvider>
+                        <App {...props} />
+                    </PrivacyProvider>
+                </ErrorModalProvider>
+            </ErrorBoundary>,
         );
     },
     progress: {

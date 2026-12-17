@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -15,7 +16,12 @@ class KirimWaJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 1;
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [10, 60];
+
+    public int $timeout = 30;
 
     public function __construct(
         private ?string $noHp,
@@ -27,6 +33,8 @@ class KirimWaJob implements ShouldQueue
 
     public function handle(): void
     {
+        $hapusDokumen = true;
+
         try {
             $nomor = self::normalisasi($this->noHp);
 
@@ -65,15 +73,28 @@ class KirimWaJob implements ShouldQueue
                 'status' => 'terkirim',
             ]);
         } catch (ConnectionException|RequestException|RuntimeException $e) {
+            if ($this->job !== null && ! ($this->job instanceof SyncJob) && $this->attempts() < $this->tries) {
+                $hapusDokumen = false;
+
+                throw $e;
+            }
+
             if (isset($nomor)) {
                 $this->catatGagal($nomor, $e->getMessage());
             } else {
                 report($e);
             }
         } finally {
-            if ($this->dokumen) {
+            if ($hapusDokumen && $this->dokumen) {
                 Storage::disk('local')->delete($this->dokumen['path']);
             }
+        }
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        if ($this->dokumen && Storage::disk('local')->exists($this->dokumen['path'])) {
+            Storage::disk('local')->delete($this->dokumen['path']);
         }
     }
 
