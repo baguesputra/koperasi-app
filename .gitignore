@@ -39,3 +39,6 @@ AGENTS.md
 /playwright-report/
 /blob-report/
 /.playwright/
+/database/e2e.sqlite
+/database/e2e.sqlite-shm
+/database/e2e.sqlite-wal

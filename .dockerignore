@@ -8,6 +8,7 @@ playwright-report/
 blob-report/
 .playwright/
 playwright.config.js
+database/e2e.sqlite*
 docs/
 storage/*.key
 .env

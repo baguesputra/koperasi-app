@@ -12,6 +12,7 @@ use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use SocialiteProviders\Manager\SocialiteWasCalled;
@@ -39,6 +40,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if ($this->app->environment('testing') && is_file(public_path('build/manifest.json'))) {
+            Vite::useHotFile(storage_path('framework/testing/vite.hot'));
+        }
+
         Model::shouldBeStrict(! $this->app->isProduction());
 
         Event::listen(SocialiteWasCalled::class, function (SocialiteWasCalled $event) {
