@@ -344,6 +344,9 @@ Route::middleware(['auth', 'throttle:pin'])->prefix('security/pin')->name('secur
     Route::post('/setup', [PinSecurityController::class, 'setup'])->name('setup');
     Route::post('/verify-unlock', [PinSecurityController::class, 'verifyUnlock'])->name('verify-unlock');
 });
+Route::post('/security/pin/lock', [PinSecurityController::class, 'lock'])
+    ->middleware(['auth', 'throttle:30,1'])
+    ->name('security.pin.lock');
 
 // ==========================================
 // PROSES ADMIN (verifikasi awal pinjaman)

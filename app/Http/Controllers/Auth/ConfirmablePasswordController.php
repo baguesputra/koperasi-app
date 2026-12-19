@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Services\Security\PinSecurityService;
+use App\Services\Security\SessionSecurityService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -13,15 +14,18 @@ use Inertia\Response;
 class ConfirmablePasswordController extends Controller
 {
     public function __construct(
-        private PinSecurityService $pinService
+        private PinSecurityService $pinService,
+        private SessionSecurityService $sessionSecurity,
     ) {}
 
     /**
      * Show the confirm PIN view for sensitive areas.
      */
-    public function show(): Response
+    public function show(Request $request): Response
     {
-        return Inertia::render('Auth/ConfirmPassword');
+        return Inertia::render('Auth/ConfirmPassword', [
+            'isScreenLock' => (bool) $request->session()->get(SessionSecurityService::SESSION_LOCKED_KEY, false),
+        ]);
     }
 
     /**
@@ -58,6 +62,7 @@ class ConfirmablePasswordController extends Controller
         }
 
         $request->session()->put('auth.password_confirmed_at', time());
+        $this->sessionSecurity->bukaKunciLayar($request);
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

@@ -216,6 +216,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Session Context Binding & Server-Side Screen Lock
+    |--------------------------------------------------------------------------
+    */
+
+    'bind_context' => filter_var(env('SESSION_BIND_CONTEXT', true), FILTER_VALIDATE_BOOL),
+
+    'bind_ip_mode' => env('SESSION_BIND_IP_MODE', 'subnet'),
+
+    'idle_lock_pengurus_minutes' => (int) env('SESSION_IDLE_LOCK_PENGURUS', 15),
+
+    'idle_lock_anggota_minutes' => (int) env('SESSION_IDLE_LOCK_ANGGOTA', 15),
+
+    'idle_logout_pengurus_minutes' => (int) env('SESSION_IDLE_LOGOUT_PENGURUS', 60),
+
+    /*
+    |--------------------------------------------------------------------------
     | Session Serialization
     |--------------------------------------------------------------------------
     |

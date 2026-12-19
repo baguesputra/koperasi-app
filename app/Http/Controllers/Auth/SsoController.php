@@ -11,6 +11,7 @@ use App\Models\GateSyncSetting;
 use App\Models\User;
 use App\Services\Gate\GateClient;
 use App\Services\Gate\SinkronisasiAnggotaService;
+use App\Services\Security\SessionSecurityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -280,6 +281,7 @@ class SsoController extends Controller
             Auth::guard('web')->login($user);
 
             request()->session()->regenerate();
+            app(SessionSecurityService::class)->ikatKonteks(request(), $user);
 
             AuditLog::catat('sso_login', 'success', [
                 'sso_id' => $ssoId,

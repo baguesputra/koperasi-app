@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnforceSessionSecurity;
 use App\Http\Middleware\EnsureAnggotaAktif;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureUserAktifApi;
@@ -42,6 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
             EnsurePasswordChanged::class,
+            EnforceSessionSecurity::class,
             PacuSinkronGate::class,
         ]);
         $middleware->alias([

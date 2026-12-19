@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { router } from '@inertiajs/react';
+import axios from 'axios';
 
 const PrivacyContext = createContext({
     isPrivacyActive: true,
@@ -32,7 +33,8 @@ function isPublicPath(pathname) {
         pathname.startsWith('/forgot-password') ||
         pathname.startsWith('/reset-password') ||
         pathname.startsWith('/auth/') ||
-        pathname.startsWith('/verifikasi')
+        pathname.startsWith('/verifikasi') ||
+        pathname.startsWith('/confirm-password')
     );
 }
 
@@ -116,6 +118,13 @@ export function PrivacyProvider({ children }) {
         isPrivacyActiveRef.current = true;
         if (typeof window !== 'undefined') {
             sessionStorage.setItem('screen_locked', '1');
+            if (!isPublicPath(getPathname()) && typeof route === 'function') {
+                try {
+                    axios.post(route('security.pin.lock')).catch(() => {});
+                } catch {
+                    // abaikan bila route belum siap
+                }
+            }
         }
         if (broadcastRef.current) {
             broadcastRef.current.postMessage({ type: 'LOCK' });

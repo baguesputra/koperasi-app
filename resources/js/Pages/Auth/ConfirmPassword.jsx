@@ -5,10 +5,13 @@ import { ShieldCheck, LogOut, Lock, RefreshCw } from 'lucide-react';
 import FotoAnggota from '@/Components/ui/FotoAnggota';
 import PinCodeInput from '@/Components/security/PinCodeInput';
 import AdaptivePinKeypad from '@/Components/security/AdaptivePinKeypad';
+import { usePrivacy } from '@/Contexts/PrivacyContext';
 
 export default function ConfirmPassword() {
     const { props } = usePage();
+    const { unlockScreen } = usePrivacy();
     const user = props.auth?.user;
+    const isScreenLock = Boolean(props.isScreenLock);
     const serverPinError = props.errors?.pin ?? '';
 
     const [pin, setPin] = useState('');
@@ -41,6 +44,9 @@ export default function ConfirmPassword() {
             { pin: pinToSubmit },
             {
                 preserveScroll: true,
+                onSuccess: () => {
+                    unlockScreen();
+                },
                 onError: (errs) => {
                     pinRef.current = '';
                     setPin('');
@@ -177,7 +183,9 @@ export default function ConfirmPassword() {
                                 Konfirmasi PIN Keamanan
                             </h1>
                             <p className="text-xs text-slate-500 mt-1.5 max-w-[290px] mx-auto leading-relaxed">
-                                Masukkan 6 digit PIN akun Anda. Halaman terbuka otomatis setelah 6 digit terisi.
+                                {isScreenLock
+                                    ? 'Sesi Anda sedang terkunci demi keamanan. Masukkan 6 digit PIN akun Anda untuk melanjutkan.'
+                                    : 'Masukkan 6 digit PIN akun Anda. Halaman terbuka otomatis setelah 6 digit terisi.'}
                             </p>
 
                             <div className="mt-6 flex justify-center">

@@ -4,13 +4,15 @@ namespace App\Http\Controllers\Security;
 
 use App\Http\Controllers\Controller;
 use App\Services\Security\PinSecurityService;
+use App\Services\Security\SessionSecurityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class PinSecurityController extends Controller
 {
     public function __construct(
-        private PinSecurityService $pinService
+        private PinSecurityService $pinService,
+        private SessionSecurityService $sessionSecurity,
     ) {}
 
     /**
@@ -51,10 +53,24 @@ class PinSecurityController extends Controller
         }
 
         $this->pinService->setupPin($user, $request->pin);
+        $this->sessionSecurity->bukaKunciLayar($request);
 
         return response()->json([
             'status' => 'success',
             'message' => 'PIN keamanan berhasil disimpan.',
+        ]);
+    }
+
+    /**
+     * Sinkronisasi kunci layar (Screen Lock) ke sesi server.
+     */
+    public function lock(Request $request): JsonResponse
+    {
+        $locked = $this->sessionSecurity->kunciLayar($request, $request->user());
+
+        return response()->json([
+            'status' => 'locked',
+            'locked' => $locked,
         ]);
     }
 
@@ -75,6 +91,8 @@ class PinSecurityController extends Controller
         $result = $this->pinService->verify($user, $request->pin, $request);
 
         if ($result['valid']) {
+            $this->sessionSecurity->bukaKunciLayar($request);
+
             return response()->json([
                 'status' => 'success',
                 'message' => 'Layar berhasil dibuka.',
