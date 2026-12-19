@@ -31,5 +31,10 @@
         "recharts": "^3.10.1",
         "workbox-window": "^7.4.1",
         "ziggy-js": "^2.6.4"
+    },
+    "overrides": {
+        "workbox-build": {
+            "glob": "^15.0.9"
+        }
     }
 }
