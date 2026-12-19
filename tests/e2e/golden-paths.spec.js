@@ -135,8 +135,10 @@ test.describe('Golden Paths E2E (Isolated SQLite)', () => {
         await ketPage.goto('/persetujuan', { waitUntil: 'domcontentloaded' });
         await ketPage.locator('tbody tr', { hasText: 'Anggota E2E Satu' }).first().click();
         await ketPage.getByRole('button', { name: 'Setujui', exact: true }).click();
-        await ketPage.locator('textarea').fill('Disetujui Ketua E2E');
-        await ketPage.getByRole('button', { name: 'Konfirmasi Setujui' }).click();
+        await ketPage.getByRole('dialog').locator('textarea').waitFor({ state: 'visible', timeout: 10000 });
+        await ketPage.waitForTimeout(150);
+        await ketPage.getByRole('dialog').locator('textarea').fill('Disetujui Ketua E2E');
+        await ketPage.getByRole('dialog').getByRole('button', { name: 'Konfirmasi Setujui' }).click();
         await expect(ketPage.locator('tbody tr', { hasText: 'Anggota E2E Satu' })).toHaveCount(0, { timeout: 15000 });
         await ketCtx.close();
 
